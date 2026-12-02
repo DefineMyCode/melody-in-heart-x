@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,13 +70,17 @@ fun MoodSlotEditDialog(
     val startMinutes = editing?.startMinutes ?: 22 * 60
     val endMinutes = editing?.endMinutes ?: 6 * 60
 
-    var name by remember { mutableStateOf(editing?.name.orEmpty()) }
-    var start by remember { mutableStateOf(startMinutes) }
-    var end by remember { mutableStateOf(endMinutes) }
-    var tags by remember { mutableStateOf(editing?.tags?.toSet().orEmpty()) }
-    var excludedTags by remember { mutableStateOf(editing?.excludedTags?.toSet().orEmpty()) }
-    var pickingTime by remember { mutableStateOf<String?>(null) } // "start" | "end"
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
+    var start by rememberSaveable { mutableStateOf(startMinutes) }
+    var end by rememberSaveable { mutableStateOf(endMinutes) }
+    var tags by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
+    ) { mutableStateOf(editing?.tags?.toSet().orEmpty()) }
+    var excludedTags by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
+    ) { mutableStateOf(editing?.excludedTags?.toSet().orEmpty()) }
+    var pickingTime by rememberSaveable { mutableStateOf<String?>(null) } // "start" | "end"
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val resolver = remember { cn.com.dcsgo.mihx.domain.playback.MoodSlotResolver() }
     val candidate = TimeSlotConfig(
@@ -308,7 +314,7 @@ fun MoodSlotEditDialog(
         val timeState = rememberTimePickerState(
             initialHour = initialMinutes / 60,
             initialMinute = initialMinutes % 60,
-            is24Hour = true, // 设计文档 §2.4：存储统一分钟数，展示跟随系统；默认 24h 制
+            is24Hour = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current), // 展示跟随系统
         )
         Dialog(onDismissRequest = { pickingTime = null }) {
             Column(

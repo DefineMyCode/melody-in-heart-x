@@ -135,23 +135,17 @@ fun VersionManagementScreen(
     // ── 搜索状态
     var searchQuery by remember { mutableStateOf("") }
 
-    val displayGroups by remember(versionGroups, searchQuery) {
-        derivedStateOf {
-            if (searchQuery.isBlank()) versionGroups
-            else versionGroups.filter {
-                it.displayTitle.contains(searchQuery, ignoreCase = true)
-            }
-        }
+    val displayGroups = if (searchQuery.isBlank()) {
+        versionGroups
+    } else {
+        versionGroups.filter { it.displayTitle.contains(searchQuery, ignoreCase = true) }
     }
 
     // ── 快速定位：找到当前播放歌曲所在的分组索引
-    val currentGroupIndex by remember(currentSong, displayGroups) {
-        derivedStateOf {
-            if (currentSong == null) -1
-            else displayGroups.indexOfFirst { group ->
-                group.versions.any { it.id == currentSong.id }
-            }
-        }
+    val currentGroupIndex = if (currentSong == null) {
+        -1
+    } else {
+        displayGroups.indexOfFirst { group -> group.versions.any { it.id == currentSong.id } }
     }
 
     // ── 强制展开的分组 key（用于快速定位后展开对应分组）
@@ -170,6 +164,7 @@ fun VersionManagementScreen(
     var songForInfo: Song? by remember { mutableStateOf(null) }
     var songInfo by remember { mutableStateOf<SongInfo?>(null) }
     LaunchedEffect(songForInfo) {
+        songInfo = null
         val uri = songForInfo?.uri
         if (uri != null) {
             songInfo = loadSongInfoSafely(loadSongInfo, songForInfo)

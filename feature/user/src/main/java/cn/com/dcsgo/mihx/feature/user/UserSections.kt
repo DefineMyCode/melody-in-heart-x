@@ -68,7 +68,7 @@ object UserSections {
      */
     fun parse(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return DEFAULT_ORDER
-        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() && isKnown(it) }
+        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() && isKnown(it) }.distinct()
         return parsed.ifEmpty { DEFAULT_ORDER }
     }
 }

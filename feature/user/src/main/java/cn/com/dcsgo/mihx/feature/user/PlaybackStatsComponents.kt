@@ -313,7 +313,7 @@ internal fun WeekBarChart(
     weekDays: List<DayDuration>,
     modifier: Modifier = Modifier,
 ) {
-    val today = LocalDate.now()
+    val today = androidx.compose.runtime.remember { LocalDate.now() }
     val maxMs = (weekDays.maxOfOrNull { it.durationMs } ?: 0L).coerceAtLeast(1L)
     Row(
         modifier = modifier.fillMaxWidth().height(150.dp),

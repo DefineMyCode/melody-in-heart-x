@@ -99,7 +99,8 @@ fun VersionComparisonScreen(
             },
         )
     }
-    var referenceIndex by remember(comparison) { mutableStateOf(comparison.recommendedIndex) }
+    // 仅在歌曲列表变化时重置对比基准；元数据异步回填不应重置用户手动选择
+    var referenceIndex by remember(songs) { mutableStateOf(comparison.recommendedIndex) }
     var showCommon by remember { mutableStateOf(false) }
 
     // ── 删除确认 ──

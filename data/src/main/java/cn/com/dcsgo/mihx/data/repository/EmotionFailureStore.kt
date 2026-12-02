@@ -73,10 +73,11 @@ class EmotionFailureStore(
 
     override suspend fun clearAll(songIds: List<Int>) {
         if (songIds.isEmpty()) return
+        val removeSet = songIds.toSet()
         store.edit { preferences ->
             val current = parse(preferences[failuresKey])
             if (current.isEmpty()) return@edit
-            val removed = current.filterKeys { it in songIds.toSet() }
+            val removed = current.filterKeys { it in removeSet }
             if (removed.isEmpty()) return@edit
             val updated = current.toMutableMap().apply { removed.keys.forEach { remove(it) } }
             preferences[failuresKey] = serialize(updated)

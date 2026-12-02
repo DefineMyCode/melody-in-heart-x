@@ -75,7 +75,12 @@ internal object AlbumArtProvider {
         if (uri.authority != authority(ctx)) return null
         val segments = uri.pathSegments ?: return null
         if (segments.size != 2 || segments[0] != CACHE_DIR_NAME) return null
-        return File(cacheDir(ctx), segments[1])
+        val root = cacheDir(ctx)
+        val file = File(root, segments[1])
+        val withinRoot = runCatching {
+            file.canonicalPath.startsWith(root.canonicalPath + File.separator)
+        }.getOrDefault(false)
+        return if (withinRoot) file else null
     }
 
     /**

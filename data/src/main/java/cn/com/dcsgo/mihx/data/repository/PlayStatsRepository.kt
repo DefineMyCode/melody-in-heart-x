@@ -97,7 +97,8 @@ class PlayStatsRepository(
      * @return Map<songId, playCount>
      */
     override suspend fun getCounts(songIds: List<Int>): Map<Int, Int> = withContext(Dispatchers.IO) {
-        val fromDb = melodyDao.playStatsIn(songIds).associate { it.songId to it.playCount }
+        val fromDb = songIds.chunked(900).flatMap { melodyDao.playStatsIn(it) }
+            .associate { it.songId to it.playCount }
         songIds.associateWith { fromDb[it] ?: 0 }
     }
 
@@ -107,7 +108,8 @@ class PlayStatsRepository(
      * @return Map<songId, rawPlayCount>
      */
     override suspend fun getRawPlayCounts(songIds: List<Int>): Map<Int, Int> = withContext(Dispatchers.IO) {
-        val fromDb = melodyDao.playStatsIn(songIds).associate { it.songId to it.rawPlayCount }
+        val fromDb = songIds.chunked(900).flatMap { melodyDao.playStatsIn(it) }
+            .associate { it.songId to it.rawPlayCount }
         songIds.associateWith { fromDb[it] ?: 0 }
     }
 

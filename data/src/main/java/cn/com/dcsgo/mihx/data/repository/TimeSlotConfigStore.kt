@@ -52,18 +52,20 @@ class TimeSlotConfigStore(
 
     /** 保存（新增或更新，按 id 判定）；校验失败抛 [IllegalArgumentException]，携带冲突时段名 */
     override suspend fun save(config: TimeSlotConfig) {
-        val existing = currentConfigs()
-        when (val result = resolver.validate(config, existing)) {
-            is SlotValidation.Valid -> store.edit { preferences ->
-                val updated = existing.filter { it.id != config.id } + config
-                preferences[configsKey] = serialize(updated.sortedBy { it.startMinutes })
+        store.edit { preferences ->
+            val existing = parse(preferences[configsKey])
+            when (val result = resolver.validate(config, existing)) {
+                is SlotValidation.Valid -> {
+                    val updated = existing.filter { it.id != config.id } + config
+                    preferences[configsKey] = serialize(updated.sortedBy { it.startMinutes })
+                }
+
+                is SlotValidation.Invalid ->
+                    throw IllegalArgumentException(result.error.name)
+
+                is SlotValidation.Conflict ->
+                    throw IllegalArgumentException("与「${result.conflicting.name}」时间段重叠")
             }
-
-            is SlotValidation.Invalid ->
-                throw IllegalArgumentException(result.error.name)
-
-            is SlotValidation.Conflict ->
-                throw IllegalArgumentException("与「${result.conflicting.name}」时间段重叠")
         }
     }
 

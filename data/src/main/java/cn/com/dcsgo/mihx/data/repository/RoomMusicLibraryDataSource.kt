@@ -54,14 +54,18 @@ class RoomMusicLibraryDataSource(
             )
         }
 
-        // 首次加载（或旧版本升级后）同步歌手/专辑目录，并将关联写回内存歌曲
-        dao.syncLibraryCatalog(restoredSongs)
+        // 仅在目录为空（首次加载 / 旧版本升级）时重建歌手/专辑目录；
+        // 正常运行中每次落盘都会同步目录，冷启动无需无条件全量重建（上万首时很重）。
+        val catalogNeedsRebuild = restoredSongs.isNotEmpty() &&
+            dao.artists().isEmpty() && dao.albums().isEmpty()
+        if (catalogNeedsRebuild) {
+            dao.syncLibraryCatalog(restoredSongs)
+        }
         val artistIdsBySong = dao.songArtistRefs().groupBy { it.songId }
             .mapValues { (_, refs) -> refs.map { it.artistId } }
         // M-7：albumId 映射只取两列（`songs()` 是 SELECT *，会把每首歌的
         // uri / albumArtCacheUri / lrcUri 等全部列物化进内存）。
-        // 注意必须在 syncLibraryCatalog **之后**读 —— 它会重建专辑目录并把
-        // albumId 回写到 songs 表。
+        // 目录重建时 syncLibraryCatalog 会把 albumId 回写到 songs 表，故在其后读取。
         val albumIdBySongId = dao.songAlbumIds().associate { it.id to it.albumId }
         val catalogedSongs = restoredSongs.map { song ->
             song.copy(

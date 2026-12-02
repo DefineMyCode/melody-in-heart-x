@@ -243,7 +243,7 @@ object LrcParser {
                     AppLog.warning(TAG, "LRC from $uri exceeds ${MAX_LRC_BYTES} bytes, skipped")
                     return null
                 }
-                parseLrcContent(bytes.decodeToString())
+                parseLrcContent(decodeLrcBytes(bytes))
             }
         } catch (e: Exception) {
             AppLog.warning(TAG, "SAF: failed to read LRC from URI $uri: ${e.message}")
@@ -300,6 +300,27 @@ object LrcParser {
     }
 
     /**
+     * 解码 LRC 字节：优先按 UTF-8（严格模式）解码，失败时回退 GB18030。
+     * 中文用户大量 .lrc 实为 GBK/GB2312 编码，仅按 UTF-8 会整篇乱码。
+     */
+    private fun decodeLrcBytes(bytes: ByteArray): String {
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        ) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            String(bytes, charset("GB18030"))
+        }
+    }
+
+    /**
      * 解析 LRC 文件
      */
     private fun parseLrcFile(file: File): Lyrics? {
@@ -308,7 +329,7 @@ object LrcParser {
                 AppLog.warning(TAG, "LRC file ${file.name} exceeds ${MAX_LRC_BYTES} bytes, skipped")
                 return null
             }
-            file.readText().let { parseLrcContent(it) }
+            parseLrcContent(decodeLrcBytes(file.readBytes()))
         } catch (e: Exception) {
             AppLog.warning(TAG, "Failed to parse LRC file: ${e.message}")
             null

@@ -25,6 +25,7 @@ import cn.com.dcsgo.mihx.domain.model.DeleteSongResult
 import cn.com.dcsgo.mihx.domain.model.DuplicateSongGroup
 import cn.com.dcsgo.mihx.domain.model.FileCheckMode
 import cn.com.dcsgo.mihx.domain.model.LocalFileValidationResult
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -84,7 +85,10 @@ class MusicRepository(
     // 后台持久化作用域：单线程 IO 串行落盘（limitedParallelism(1) 保证多次全表快照按提交顺序写入，
     // 后一次快照总是前一次的超集，最终状态正确），不阻塞调用线程（主线程 UI 动作不再等待磁盘写）。
     private val persistDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private val persistScope = CoroutineScope(SupervisorJob() + persistDispatcher)
+    private val persistExceptionHandler = CoroutineExceptionHandler { _, e ->
+        AppLog.error(TAG, "persistScope: unhandled persistence failure: ${e.message}", e)
+    }
+    private val persistScope = CoroutineScope(SupervisorJob() + persistDispatcher + persistExceptionHandler)
 
     /** 测试用：等待所有已提交的持久化写完成后再断言 DAO 状态 */
     @VisibleForTesting
@@ -262,8 +266,12 @@ class MusicRepository(
         lock.read { snapshot = songs.toList() }
         val now = System.currentTimeMillis()
         persistScope.launch {
-            room.persistSongs(snapshot, importedAt = now)
-            onPersisted?.invoke()
+            try {
+                room.persistSongs(snapshot, importedAt = now)
+                onPersisted?.invoke()
+            } catch (e: Exception) {
+                AppLog.error(TAG, "persistSongs: failed to persist ${snapshot.size} songs: ${e.message}", e)
+            }
         }
         AppLog.debug(TAG, "persistSongs: queued ${snapshot.size} songs to Room")
     }
@@ -275,7 +283,11 @@ class MusicRepository(
         lock.read { snapshot = playlists.toList() }
         val now = System.currentTimeMillis()
         persistScope.launch {
-            room.persistPlaylists(snapshot, updatedAt = now)
+            try {
+                room.persistPlaylists(snapshot, updatedAt = now)
+            } catch (e: Exception) {
+                AppLog.error(TAG, "persistPlaylists: failed to persist ${snapshot.size} playlists: ${e.message}", e)
+            }
         }
         AppLog.debug(TAG, "persistPlaylists: queued ${snapshot.size} playlists to Room")
     }
@@ -1082,12 +1094,14 @@ class MusicRepository(
     /** 清理文件缺失歌曲在播放统计 / 秒切 / 播放事件等表中的关联数据 */
     private suspend fun cleanupMissingSongAssociations(songIds: Set<Int>) {
         val dao = melodyDao ?: return
-        val ids = songIds.toList()
-        dao.deletePlayStatsForSongs(ids)
-        dao.deletePlaybackEventsForSongs(ids)
-        dao.deleteQuickSkipSongsFor(ids)
-        dao.deleteQuickSkipShortPlaysFor(ids)
-        dao.deleteSongEmotionsFor(ids)
+        // 分批执行，避免整目录丢失时数万 ID 一次性绑定触发 SQLite 'too many SQL variables'。
+        songIds.toList().chunked(900).forEach { chunk ->
+            dao.deletePlayStatsForSongs(chunk)
+            dao.deletePlaybackEventsForSongs(chunk)
+            dao.deleteQuickSkipSongsFor(chunk)
+            dao.deleteQuickSkipShortPlaysFor(chunk)
+            dao.deleteSongEmotionsFor(chunk)
+        }
         dao.deleteOrphanArtists()
         dao.deleteOrphanAlbums()
     }

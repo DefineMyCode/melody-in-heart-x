@@ -58,7 +58,13 @@ class MelodyApplication : Application(), ImageLoaderFactory {
             try {
                 AppLog.error("MelodyApplication", "Uncaught exception on ${thread.name}", throwable)
             } finally {
-                defaultHandler?.uncaughtException(thread, throwable)
+                if (defaultHandler != null) {
+                    defaultHandler.uncaughtException(thread, throwable)
+                } else {
+                    // 无系统默认处理器时兜底终止进程，避免异常被吞后进程处于不一致状态继续运行
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    kotlin.system.exitProcess(10)
+                }
             }
         }
     }

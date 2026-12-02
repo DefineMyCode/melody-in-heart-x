@@ -53,8 +53,10 @@ android {
 
     // release 签名决策与 requireReleaseSigning 开关放在 buildTypes 之外：
     // verifyProductArchitecture 用正则按首个闭合花括号截断 release 块，块内嵌套花括号会把 isMinifyEnabled 检查截断
+    // 默认要求正式签名：缺 keystore.properties 时 assembleRelease 直接失败，避免误发 debug 签名包。
+    // 本地仅验证可显式 -PrequireReleaseSigning=false 回退 debug 签名。
     val requireReleaseSigning = (project.findProperty("requireReleaseSigning") as? String)
-        ?.toBooleanStrictOrNull() ?: false
+        ?.toBooleanStrictOrNull() ?: true
     val releaseSigningConfig = run {
         val releaseConfig = signingConfigs.getByName("release")
         when {

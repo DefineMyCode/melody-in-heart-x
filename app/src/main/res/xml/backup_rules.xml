@@ -14,4 +14,6 @@
     <exclude domain="file" path="datastore/playback_state.preferences_pb" />
     <exclude domain="file" path="datastore/playlist_resume.preferences_pb" />
     <exclude domain="file" path="cache/album_art/" />
+    <!-- 情绪分析失败记录含业务数据，排除出自动备份（API<31 的云备份） -->
+    <exclude domain="file" path="datastore/emotion_failures.preferences_pb" />
 </full-backup-content>

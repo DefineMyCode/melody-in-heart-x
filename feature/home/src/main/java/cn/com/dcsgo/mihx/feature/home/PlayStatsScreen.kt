@@ -218,7 +218,7 @@ fun PlayStatsScreen(
                 contentPadding = PaddingValues(top = 8.dp, bottom = 72.dp)
             ) {
             if (sortedSongs.isEmpty()) {
-                item {
+                item(key = "empty-search") {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center

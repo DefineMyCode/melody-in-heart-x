@@ -342,8 +342,11 @@ object ProductArchitectureVerification {
             fail("Bluetooth playback monitoring must be user-triggered from settings, not initialized during app startup.")
         }
         val settingsScreen = file("feature/settings/src/main/java/cn/com/dcsgo/mihx/feature/settings/SettingsScreen.kt")
-        if (settingsScreen.exists() && !settingsScreen.readText().contains("蓝牙播放监听") || settingsScreen.exists() && !settingsScreen.readText().contains("申请蓝牙权限")) {
-            fail("Settings must expose a user-triggered Bluetooth playback monitoring control.")
+        if (settingsScreen.exists()) {
+            val settingsText = settingsScreen.readText()
+            if (!settingsText.contains("蓝牙播放监听") || !settingsText.contains("申请蓝牙权限")) {
+                fail("Settings must expose a user-triggered Bluetooth playback monitoring control.")
+            }
         }
         val playerSettingsRepository = file("domain/src/main/java/cn/com/dcsgo/mihx/domain/repository/PlayerSettingsRepository.kt")
         val playerSettingsDataStore = file("data/src/main/java/cn/com/dcsgo/mihx/data/repository/PlayerSettingsDataStore.kt")

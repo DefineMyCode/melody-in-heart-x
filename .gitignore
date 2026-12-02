@@ -46,3 +46,4 @@ __pycache__/
 
 # 华为码道 CodeArts
 /.arts/
+.security/

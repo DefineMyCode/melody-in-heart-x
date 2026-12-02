@@ -191,7 +191,12 @@ class PlaybackController(
         // 本方法唯一调用链是 UI 冷启动（Activity 前台），startService 合法且无
         // FGS 契约；本项目亦无 WorkManager 等后台拉起路径，即使出现，
         // connect() 的 SessionToken 机制同样能拉起服务。
-        context.startService(Intent(context, serviceClass))
+        try {
+            context.startService(Intent(context, serviceClass))
+        } catch (e: Exception) {
+            // 兜底：极端情况下（如从后台路径被调用，Android 12+ 后台启服务受限）降级为不崩溃。
+            AppLog.error(TAG, "startService failed: ${e.message}", e)
+        }
     }
 
     override fun connect(onConnected: (ControllerPlaybackSnapshot) -> Unit) {
@@ -301,7 +306,11 @@ class PlaybackController(
         // 快路径：控制器已就绪，直接执行（action 内部的字段写入经 @Volatile 保证可见性）
         val currentController = controller
         if (currentController != null) {
-            action(currentController)
+            try {
+                action(currentController)
+            } catch (e: Exception) {
+                AppLog.error(TAG, "Controller action failed (fast path)", e)
+            }
             return true
         }
         // 慢路径：未连接，入队待 drainPendingActions 消费。加锁保护 pendingActions 的

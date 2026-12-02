@@ -122,6 +122,7 @@ class PlayDurationTracker(
         AppLog.debug(TAG, "开始播放歌曲: id=$songId, 总时长=${durationMs}ms, 开始计时")
     }
 
+    @Synchronized
     override fun updateDuration(songId: Int, durationMs: Long) {
         if (durationMs <= 0L || currentSongId != songId) return
         currentSongDurationMs = durationMs
@@ -148,6 +149,7 @@ class PlayDurationTracker(
     /**
      * 停止播放
      */
+    @Synchronized
     override fun stopPlayback() {
         isPlaying.set(false)
         isTracking.set(false)

@@ -127,7 +127,7 @@ private val BLUETOOTH_MAC_RE = Regex("""(?i)\b([0-9A-F]{2}:){5}[0-9A-F]{2}\b""")
 private val DEVICE_NAME_RE =
     Regex("""(?i)\b(device(Name)?|bluetooth(Name)?|bt(Name)?)=("[^"]*"|'[^']*'|[^\s,)]+)""")
 private val WINDOWS_PATH_RE = Regex("""(?i)[A-Z]:\\[^\s)]+""")
-private val POSIX_PATH_RE = Regex("""(?<![:/])/[^\s)]+""")
+private val POSIX_PATH_RE = Regex("""(?<![:/])/(?:sdcard|storage|data|mnt|system|proc|odm|vendor|product)/[^\s)]*""")
 
 internal fun String.redactSensitiveValuesForLog(): String {
     return replace(CONTENT_URI_RE, "content://<redacted>")

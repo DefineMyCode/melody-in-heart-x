@@ -216,7 +216,7 @@ class FfmpegPcmDecoder @Inject constructor() {
     companion object {
         private const val TAG = "FfmpegPcmDecoder"
         private const val NUM_BUFFERS = 16
-        private const val DEFAULT_INPUT_SIZE = 5760
+        private const val DEFAULT_INPUT_SIZE = 256 * 1024
         private const val MAX_INPUT_SIZE_CAP = 4 * 1024 * 1024 // 4MB
         private const val MAX_CHANNELS = 8
         private const val POLL_MS = 2L

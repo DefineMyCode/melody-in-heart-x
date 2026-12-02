@@ -71,7 +71,10 @@ class EmotionAnalyzer @Inject constructor(
         modelVersion: String,
         onProgress: (Float) -> Unit = {},
     ): EmotionAnalysisResult {
-        return try {
+        // 解码与推理全程持有同一把 lock 串行化：WorkManager 周期扫描与手动扫描可能并发
+        // 两个 Worker，若并发解码会各自按整机堆上限分配 PCM 缓冲（数百 MB）→ 内存翻倍 OOM；
+        // TFLite Interpreter 也非线程安全。内部推理循环的 synchronized(lock) 为同锁重入。
+        return synchronized(lock) { try {
             val pcm = decodeToPcm16kMono(uri)
             if (pcm.first == null) {
                 // M-7：解码失败原因在 second；first 非空时 second 必为 null（解码契约）
@@ -195,7 +198,7 @@ class EmotionAnalyzer @Inject constructor(
         } catch (e: Exception) {
             AppLog.warning(TAG, "analyze failed songId=$songId: ${e.message}", e)
             EmotionAnalysisResult.Failure(EmotionFailureReason.INFERENCE_ERROR)
-        }
+        } }
     }
 
     /**
@@ -216,7 +219,7 @@ class EmotionAnalyzer @Inject constructor(
         var rawTrack = -1
         var rawFormat: MediaFormat? = null
         for (i in 0 until extractor.trackCount) {
-            val f = extractor.getTrackFormat(i)
+            val f = try { extractor.getTrackFormat(i) } catch (e: Exception) { continue }
             val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
             if (!mime.startsWith("audio/")) continue
             if (mime == "audio/raw") {
@@ -248,8 +251,13 @@ class EmotionAnalyzer @Inject constructor(
             extractor.release()
             return null to EmotionFailureReason.DECODE_UNSUPPORTED_FORMAT
         }
-        val srcSr = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        val srcCh = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        val srcSr = try { trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) } catch (e: Exception) { 0 }
+        val srcCh = try { trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) } catch (e: Exception) { 0 }
+        if (srcSr <= 0 || srcCh <= 0) {
+            AppLog.warning(TAG, "invalid audio format sr=$srcSr ch=$srcCh uri=$uri", null)
+            extractor.release()
+            return null to EmotionFailureReason.DECODE_UNSUPPORTED_FORMAT
+        }
         val deadline = System.currentTimeMillis() + MAX_DECODE_MS
 
         // 超长/内存预算熔断前置（2026-09-04 超长；2026-10-21 高采样率/大文件）：解码前就能拿到

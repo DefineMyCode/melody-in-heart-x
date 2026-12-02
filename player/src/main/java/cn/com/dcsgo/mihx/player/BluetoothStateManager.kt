@@ -203,7 +203,18 @@ class BluetoothStateManager(private val context: Context) {
             else -> _stateFlow.value.isBluetoothEnabled
         }
 
-        _stateFlow.value = _stateFlow.value.copy(isBluetoothEnabled = isEnabled)
+        _stateFlow.value = if (state == BluetoothAdapter.STATE_OFF) {
+            // 蓝牙关闭时显式清空各连接态，避免 ACL 断开广播未及时到达导致残留「已连接」。
+            _stateFlow.value.copy(
+                isBluetoothEnabled = false,
+                isA2dpConnected = false,
+                isHfpConnected = false,
+                connectedDeviceName = null,
+                audioQuality = AudioQuality.NORMAL,
+            )
+        } else {
+            _stateFlow.value.copy(isBluetoothEnabled = isEnabled)
+        }
         onBluetoothStateChanged?.invoke(_stateFlow.value)
 
         AppLog.info(TAG, "Bluetooth state changed: enabled=$isEnabled")

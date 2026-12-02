@@ -16,7 +16,7 @@ class PlaybackWindowPlanner(
         val endExclusive = (controllerQueue.startIndex + nextCount + 1)
             .coerceAtMost(controllerQueue.songs.size)
         return PlaybackWindowState(
-            songs = controllerQueue.songs.subList(start, endExclusive),
+            songs = controllerQueue.songs.subList(start, endExclusive).toList(),
             controllerStartIndex = controllerQueue.startIndex - start,
             fullQueueStartIndex = start,
             fullQueueCurrentIndex = queue.currentIndex,

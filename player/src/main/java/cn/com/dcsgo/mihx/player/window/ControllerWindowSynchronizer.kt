@@ -8,6 +8,7 @@ class ControllerWindowSynchronizer(
 ) {
     private var lastWindow: PlaybackWindowState? = null
 
+    @Synchronized
     fun planIfNeeded(queue: PlayQueue): PlaybackWindowState? {
         val currentSong = queue.currentSong
         val existing = lastWindow
@@ -18,6 +19,7 @@ class ControllerWindowSynchronizer(
         return planner.plan(queue)?.also { lastWindow = it }
     }
 
+    @Synchronized
     fun planControllerQueue(
         queue: PlayQueue,
         force: Boolean = true,
@@ -36,6 +38,7 @@ class ControllerWindowSynchronizer(
         )
     }
 
+    @Synchronized
     fun invalidate() {
         lastWindow = null
     }

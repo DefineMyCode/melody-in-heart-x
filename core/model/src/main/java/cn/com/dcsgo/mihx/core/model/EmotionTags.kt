@@ -62,7 +62,11 @@ fun emotionMatchRatiosOf(emotion: SongEmotion): Map<String, Float> {
     return EmotionGroup.voteRatios(
         curve = emotion.compensatedCurve,
         anchors = EmotionGroup.anchorsFor(emotion.modelVersion),
-    ).associate { (group, ratio) -> group.headline to ratio }
+    ).flatMap { (group, ratio) ->
+        // 时段可选组内任意词：展开为组内全部词，各自沿用该组占比，
+        // 避免用户选了非代表词（如「快乐」「热血」）时匹配永远不命中而空池。
+        group.words.map { word -> word to ratio }
+    }.toMap()
 }
 
 /**

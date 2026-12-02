@@ -275,7 +275,7 @@ data class PlayQueue(
         return copy(
             songs = newSongs,
             currentIndex = newIndex,
-            playOrderIds = currentPlayOrderIds(newSongs).filter { id -> newSongs.any { it.id == id } },
+            playOrderIds = currentPlayOrderIds(newSongs),
         )
     }
 

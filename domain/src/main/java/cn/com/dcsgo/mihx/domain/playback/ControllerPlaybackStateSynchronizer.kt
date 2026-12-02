@@ -81,7 +81,7 @@ class ControllerPlaybackStateSynchronizer(
             ),
             trackedSongId = playbackStart?.songId ?: trackedSongId,
             durationUpdate = controllerSong?.let { song ->
-                controllerDuration?.let { duration ->
+                controllerDuration?.takeIf { it > 0L && it != current.durationMs }?.let { duration ->
                     ControllerPlaybackSyncResult.DurationUpdate(song.id, duration)
                 }
             },

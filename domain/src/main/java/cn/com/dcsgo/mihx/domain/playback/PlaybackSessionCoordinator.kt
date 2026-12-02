@@ -101,7 +101,9 @@ class PlaybackSessionCoordinator(
 
     fun startQueuePlayback(queue: PlayQueue, index: Int): PlaybackSessionResult? {
         val controllerQueue = planControllerQueue(queue, index) ?: return null
-        val song = queue.songs.getOrNull(index) ?: return null
+        // 实际播放的是过滤/重排后的 controllerQueue，按它的 startIndex 取歌，
+        // 避免跟踪/统计/展示用错 queue.songs[index]（可能与实际播放曲目不一致）。
+        val song = controllerQueue.songs.getOrNull(controllerQueue.startIndex) ?: return null
         controller.playQueue(controllerQueue)
         val duration = controller.durationMs()
         durationTracker.startPlayback(song.id, duration)

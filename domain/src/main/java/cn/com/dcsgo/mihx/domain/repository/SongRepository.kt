@@ -17,7 +17,7 @@ interface SongRepository {
     fun setSongsChangedListener(listener: (() -> Unit)?)
 
     /**
-     * 曲库里是否还有这首���（不产生任何分配）。
+     * 曲库里是否还有这首歌曲（不产生任何分配）。
      *
      * 评审 2026-10-27 · M-2：批扫 Worker 每分析完一首歌都要确认「这首歌是否
      * 已被用户删除」（防孤儿情绪行）。原先用 `observeSongsSnapshot().none { ... }`

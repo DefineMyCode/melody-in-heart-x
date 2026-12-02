@@ -23,8 +23,8 @@ data class TimeSlotConfig(
     val tags: List<String>,
     val excludedTags: List<String> = emptyList(),
 ) {
-    /** 是否跨午夜（end <= start 且非零长度） */
-    val crossesMidnight: Boolean get() = endMinutes <= startMinutes
+    /** 是否跨午夜（end < start；start==end 视为零长度、不跨午夜也不全天覆盖） */
+    val crossesMidnight: Boolean get() = endMinutes < startMinutes
 
     /** 换算为展示用的时间段文本（24h 制），如 "22:00 – 06:00" */
     val timeRangeText: String

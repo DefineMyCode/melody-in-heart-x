@@ -85,7 +85,7 @@ class RandomQueuePlanner(
                 playCounts = playCounts,
             )
         } else {
-            shuffle(shuffle(availableSongs).take(neededSize))
+            shuffle(availableSongs).take(neededSize)
         }
         recentIds.addAll(selectedSongs.map { it.id })
         recentIds.trimToLimit(playableSongs.size)

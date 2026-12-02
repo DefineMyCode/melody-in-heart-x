@@ -91,7 +91,7 @@ data class Song(
         .split('/')
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-        .ifEmpty { listOf(artist.trim()) }
+
 
     /**
      * 默认分组键：歌曲名、歌手、专辑**完全相同**才视为同一组。

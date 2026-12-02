@@ -1,6 +1,7 @@
 package cn.com.dcsgo.mihx.feature.playlist
 
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,6 +90,7 @@ fun EmotionLibraryView(
     var songInfo by remember { mutableStateOf<SongInfo?>(null) }
     var showBatchDialog by remember { mutableStateOf(false) }
     val selection = rememberSongSelectionController()
+    BackHandler(enabled = selection.isSelectMode) { selection.exitSelectMode() }
 
     val correctedCount = rows.count { it.corrected }
     val filtered = remember(rows, searchQuery, selectedTags, showCorrectedOnly) {

@@ -159,7 +159,7 @@ fun PlayStatsScreen(
             )
         }
     ) { innerPadding ->
-        if (sortedSongs.isEmpty()) {
+        if (songs.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -217,7 +217,20 @@ fun PlayStatsScreen(
                 // 底部留白避开定位 FAB（规格同其他列表）。
                 contentPadding = PaddingValues(top = 8.dp, bottom = 72.dp)
             ) {
-
+            if (sortedSongs.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "未找到匹配歌曲",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             itemsIndexed(sortedSongs, key = { _, song -> song.id }) { index, song ->
                 PlayStatsItem(
                     modifier = Modifier.locateHighlightFlash(song.id, locateHighlight),

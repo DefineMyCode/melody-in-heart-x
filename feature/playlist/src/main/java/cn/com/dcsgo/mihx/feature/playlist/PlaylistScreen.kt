@@ -164,6 +164,8 @@ fun PlaylistScreen(
 
     // ── 歌曲信息 Dialog：选定歌曲后异步加载元数据 ──
     LaunchedEffect(songForInfo) {
+        // 切换/关闭详情时先清空，避免用新歌标题配旧歌元数据。
+        songInfo = null
         val uri = songForInfo?.uri
         if (uri != null) {
             // 评审 2026-10-27 · C-1：统一走兜底加载，Room 异常不再崩进程
@@ -394,19 +396,13 @@ fun PlaylistScreen(
                         )
                         LibraryTab.ARTISTS -> when (songListTemplate) {
                             SongListTemplate.GRID -> ArtistGridListView(
-                            artists = libraryArtists.filter { artist ->
-                                librarySearchQuery.isBlank() ||
-                                    artist.name.contains(librarySearchQuery, ignoreCase = true)
-                            },
+                            artists = visibleArtists,
                             hideSingleSongArtists = librarySearchQuery.isBlank() && hideSingleSongArtists,
                             onHideSingleSongArtistsChange = { hideSingleSongArtists = it },
                             onArtistClick = onArtistClick,
                             )
                             SongListTemplate.DEFAULT -> ArtistListView(
-                                artists = libraryArtists.filter { artist ->
-                                    librarySearchQuery.isBlank() ||
-                                        artist.name.contains(librarySearchQuery, ignoreCase = true)
-                                },
+                                artists = visibleArtists,
                                 hideSingleSongArtists = librarySearchQuery.isBlank() && hideSingleSongArtists,
                                 onHideSingleSongArtistsChange = { hideSingleSongArtists = it },
                                 onArtistClick = onArtistClick,
@@ -414,21 +410,13 @@ fun PlaylistScreen(
                         }
                         LibraryTab.ALBUMS -> when (songListTemplate) {
                             SongListTemplate.GRID -> AlbumGridListView(
-                                albums = libraryAlbums.filter { album ->
-                                    librarySearchQuery.isBlank() ||
-                                        album.name.contains(librarySearchQuery, ignoreCase = true) ||
-                                        album.artistNames.any { it.contains(librarySearchQuery, ignoreCase = true) }
-                                },
+                                albums = visibleAlbums,
                                 hideSingleSongAlbums = librarySearchQuery.isBlank() && hideSingleSongAlbums,
                                 onHideSingleSongAlbumsChange = { hideSingleSongAlbums = it },
                                 onAlbumClick = onAlbumClick,
                             )
                             SongListTemplate.DEFAULT -> AlbumListView(
-                                albums = libraryAlbums.filter { album ->
-                                    librarySearchQuery.isBlank() ||
-                                        album.name.contains(librarySearchQuery, ignoreCase = true) ||
-                                        album.artistNames.any { it.contains(librarySearchQuery, ignoreCase = true) }
-                                },
+                                albums = visibleAlbums,
                                 hideSingleSongAlbums = librarySearchQuery.isBlank() && hideSingleSongAlbums,
                                 onHideSingleSongAlbumsChange = { hideSingleSongAlbums = it },
                                 onAlbumClick = onAlbumClick,

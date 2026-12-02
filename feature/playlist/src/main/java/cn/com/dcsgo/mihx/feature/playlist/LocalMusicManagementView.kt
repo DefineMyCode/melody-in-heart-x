@@ -1,5 +1,6 @@
 package cn.com.dcsgo.mihx.feature.playlist
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -95,6 +96,7 @@ fun LocalMusicManagementView(
 
     // ── 搜索 / 多选状态 ──
     val selection = rememberSongSelectionController()
+    BackHandler(enabled = selection.isSelectMode) { selection.exitSelectMode() }
 
     // ── Dialog 状态 ──
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }

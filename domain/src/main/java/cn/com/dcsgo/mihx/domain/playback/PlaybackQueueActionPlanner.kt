@@ -41,10 +41,12 @@ class PlaybackQueueActionPlanner(
     ): Plan? {
         if (songs.isEmpty()) return null
         val currentMode = mode ?: currentQueue.playMode
-        val newQueue = QueueManager.createQueue(songs, startIndex, currentMode, playOrderBuilder)
+        // 起始索引钳制到合法范围，避免越界 startIndex 造成队列与播放动作不一致（点击无反应）
+        val safeStart = startIndex.coerceIn(0, songs.lastIndex)
+        val newQueue = QueueManager.createQueue(songs, safeStart, currentMode, playOrderBuilder)
         return Plan(
             queue = newQueue,
-            playbackAction = PlaybackAction.PlayQueueIndex(startIndex),
+            playbackAction = PlaybackAction.PlayQueueIndex(safeStart),
             exitInfinitePlay = exitInfinitePlay,
         )
     }

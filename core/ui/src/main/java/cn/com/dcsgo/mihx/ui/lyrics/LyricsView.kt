@@ -97,9 +97,9 @@ fun LyricsView(
     // 行开始唱时恰好滚动到位、高亮过渡完成，而非唱过 ~300ms 后才反应
     val currentLineIndex = lyrics.getCurrentLineIndex(currentTimeMs)
 
-    // 当前行索引变化时，自动滚动到该行
+    // 当前行索引变化时，自动滚动到该行（用户正在手动滑动时不打断）
     LaunchedEffect(currentLineIndex) {
-        if (currentLineIndex >= 0 && lyrics.lines.isNotEmpty()) {
+        if (currentLineIndex >= 0 && lyrics.lines.isNotEmpty() && !listState.isScrollInProgress) {
             listState.animateScrollToItem(
                 index = currentLineIndex,
                 scrollOffset = 0

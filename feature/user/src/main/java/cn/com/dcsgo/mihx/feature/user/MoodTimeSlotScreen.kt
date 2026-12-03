@@ -366,7 +366,7 @@ internal fun MoodTimeSlotScreen(
         // 原先这个派生直接写在列表的 content 里，每次重组都重算「时段数 × 全库」；
         // 现在只在配置或统计变化时算一次。
         // （注意：必须放在 LazyColumn 之外 —— LazyListScope 不是组合作用域。）
-        val slotItems = remember(state.configs, state.tagCounts) {
+        val slotItems = remember(state) {
             configs2Items(state)
         }
         LazyColumn(

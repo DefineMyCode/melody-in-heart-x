@@ -68,8 +68,9 @@ data class SongEmotion(
      * 器乐组（vocalScore 低）的 valence 上移, 人声组不动。
      * 库里存的仍是原始曲线, 补偿在读时施加 —— 所以改补偿量零重扫。
      */
-    val compensatedCurve: List<Pair<Float, Float>>
-        get() = VocalCalibration.adjustedCurve(curve, vocalScore)
+    val compensatedCurve: List<Pair<Float, Float>> by lazy {
+        VocalCalibration.adjustedCurve(curve, vocalScore)
+    }
 
     /** 读时补偿后的歌级 valence（补偿是逐窗常量平移, 均值同样平移） */
     val compensatedValence: Float

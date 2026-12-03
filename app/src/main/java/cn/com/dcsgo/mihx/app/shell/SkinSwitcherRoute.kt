@@ -347,10 +347,10 @@ private fun PanelSlider(
         Slider(
             value = local,
             valueRange = range,
-            onValueChange = {
-                local = it
-                onChange(it)
-            },
+            // 拖动过程只更新本地显示；松手(onValueChangeFinished)才回写持久化，
+            // 避免每拖动一像素就写一次 SharedPreferences
+            onValueChange = { local = it },
+            onValueChangeFinished = { onChange(local) },
         )
     }
 }

@@ -140,35 +140,8 @@ fun AppRoot(
         }
         activity.requestedOrientation = orientation
     }
-    val skinStore = remember(context) { SkinSwitcherStore(context.applicationContext) }
-    var currentSkinId by remember {
-        // 样式列表收紧到「默认三页 / 极简双页」两套(2026-09-30)后,旧 prefs 里可能存着
-        // 已下线的 id(网格/黑胶/水墨/网易云式)——不在列表里就回落默认,否则切换页无项高亮。
-        mutableStateOf(
-            skinStore.activeId()
-                ?.takeIf { id -> SkinShellResolver.knownSkins.any { it.id == id } }
-                ?: SkinShellResolver.DEFAULT_SKIN_ID,
-        )
-    }
-    var panelCoverSize by remember {
-        mutableStateOf<Float?>(skinStore.panelCoverSize(currentSkinId))
-    }
-    var panelCoverCorner by remember {
-        mutableStateOf<Float?>(skinStore.panelCoverCorner(currentSkinId))
-    }
-    // 歌手/专辑网格布局：全局开关（不分样式），默认关 = 改造前的列表行形态。
-    var gridLayoutEnabled by remember {
-        mutableStateOf(skinStore.gridLayoutEnabled())
-    }
-    val onGridLayoutChange: (Boolean) -> Unit = { enabled ->
-        gridLayoutEnabled = enabled
-        skinStore.setGridLayoutEnabled(enabled)
-    }
-    // 解析外壳：当前选中是内置 id → resolveById(原有路径,行为零变化)。
-    // 不再有「user.skin.*」分支——用户自定义皮肤已被样式切换取代。
-    val shell: AppShell = remember(currentSkinId, gridLayoutEnabled) {
-        SkinShellResolver.resolveById(currentSkinId).withGridLayout(gridLayoutEnabled)
-    }
+    val skin = rememberSkinShellState(context)
+
 
     BackHandler(enabled = showQueueSheet) {
         showQueueSheet = false
@@ -207,29 +180,15 @@ fun AppRoot(
         }
     }
 
-    // 样式切换回调:用户切样式 → 写入 prefs + 把播放面板覆盖值切到新 id 的覆盖。
-    val onSkinSelected: (String) -> Unit = { id ->
-        currentSkinId = id
-        skinStore.setActiveId(id)
-        panelCoverSize = skinStore.panelCoverSize(id)
-        panelCoverCorner = skinStore.panelCoverCorner(id)
-    }
-    // 播放面板覆盖值变化 → 写入 prefs(按当前选中 id 分键)。
-    val onPanelCoverSizeChange: (Float) -> Unit = { v ->
-        panelCoverSize = v
-        skinStore.setPanelCoverSize(currentSkinId, v)
-    }
-    val onPanelCoverCornerChange: (Float) -> Unit = { v ->
-        panelCoverCorner = v
-        skinStore.setPanelCoverCorner(currentSkinId, v)
-    }
+    // 样式切换与播放面板覆盖的状态/回调已封装到 rememberSkinShellState(context)
+
 
     // 样式切换里保留的「播放面板封面边长/圆角」通过 LocalPlaybackPanelTokens 实时下发:
     //  - 任一为 null → 落到默认 PlaybackPanelTokens()(与改造前硬编码一致)
     //  - 任一非 null → 用对应值,其余字段仍走默认值(当前仅这两个旋钮被样式切换覆盖)
     val panelOverride = PlaybackPanelTokens(
-        coverSizeDp = panelCoverSize ?: PlaybackPanelTokens().coverSizeDp,
-        coverCornerDp = panelCoverCorner ?: PlaybackPanelTokens().coverCornerDp,
+        coverSizeDp = skin.panelCoverSize ?: PlaybackPanelTokens().coverSizeDp,
+        coverCornerDp = skin.panelCoverCorner ?: PlaybackPanelTokens().coverCornerDp,
     )
     // 全站统一的"情绪校准"入口: 任何渲染歌曲详情对话框的页面
     // (曲库/歌手/专辑/本地音乐/播放页/详情页)自动获得"不像？标记"能力
@@ -258,7 +217,7 @@ fun AppRoot(
                 .background(MaterialTheme.colorScheme.background),
         ) {
             AppScaffold(
-                shell = shell,
+                shell = skin.shell,
                 activeRoute = activeRoute,
                 currentSong = uiState.currentSong,
                 isPlaying = uiState.isPlaying,
@@ -295,7 +254,7 @@ fun AppRoot(
                 onNavigateToHome = {
                     // P3：抽屉型骨架没有"播放页 Tab"，迷你条点击的语义变成"拉起抽屉"；
                     // 默认骨架（TAB）保持原语义不变（导航到播放页）。
-                    if (shell.playerEntry == PlayerEntry.SHEET) {
+                    if (skin.shell.playerEntry == PlayerEntry.SHEET) {
                         // 从迷你条拉起抽屉：重置到播放页（可能上次停在详情/歌词）
                         sheetContent = PlayerSheetContent.Player
                         showPlayerSheet = true
@@ -314,7 +273,7 @@ fun AppRoot(
             ) {
                 AppNavHost(
                     navController = navController,
-                    shell = shell,
+                    shell = skin.shell,
                     uiState = uiState,
                     playerViewModel = playerViewModel,
                     permissionCoordinator = permissionCoordinator,
@@ -338,14 +297,14 @@ fun AppRoot(
                     moodTimeSlotViewModel = moodTimeSlotViewModel,
                     // 样式切换:从 AppRoot 把"当前选中 id / 切样式回调 / 播放面板覆盖回调"
                     // 透传到样式切换页(SKIN_SWITCHER 路由)。
-                    currentSkinId = currentSkinId,
-                    onSkinSelected = onSkinSelected,
-                    panelCoverSizeOverride = panelCoverSize,
-                    panelCoverCornerOverride = panelCoverCorner,
-                    onPanelCoverSizeChange = onPanelCoverSizeChange,
-                    onPanelCoverCornerChange = onPanelCoverCornerChange,
-                    gridLayoutEnabled = gridLayoutEnabled,
-                    onGridLayoutChange = onGridLayoutChange,
+                    currentSkinId = skin.currentSkinId,
+                    onSkinSelected = skin.onSkinSelected,
+                    panelCoverSizeOverride = skin.panelCoverSize,
+                    panelCoverCornerOverride = skin.panelCoverCorner,
+                    onPanelCoverSizeChange = skin.onPanelCoverSizeChange,
+                    onPanelCoverCornerChange = skin.onPanelCoverCornerChange,
+                    gridLayoutEnabled = skin.gridLayoutEnabled,
+                    onGridLayoutChange = skin.onGridLayoutChange,
                 )
             }
 
@@ -512,6 +471,61 @@ fun AppRoot(
         }
 
     }
+}
+
+private class SkinShellState(
+    val shell: AppShell,
+    val currentSkinId: String,
+    val panelCoverSize: Float?,
+    val panelCoverCorner: Float?,
+    val gridLayoutEnabled: Boolean,
+    val onSkinSelected: (String) -> Unit,
+    val onGridLayoutChange: (Boolean) -> Unit,
+    val onPanelCoverSizeChange: (Float) -> Unit,
+    val onPanelCoverCornerChange: (Float) -> Unit,
+)
+
+@Composable
+private fun rememberSkinShellState(context: android.content.Context): SkinShellState {
+    val skinStore = remember(context) { SkinSwitcherStore(context.applicationContext) }
+    var currentSkinId by remember {
+        mutableStateOf(
+            skinStore.activeId()
+                ?.takeIf { id -> SkinShellResolver.knownSkins.any { it.id == id } }
+                ?: SkinShellResolver.DEFAULT_SKIN_ID,
+        )
+    }
+    var panelCoverSize by remember { mutableStateOf<Float?>(skinStore.panelCoverSize(currentSkinId)) }
+    var panelCoverCorner by remember { mutableStateOf<Float?>(skinStore.panelCoverCorner(currentSkinId)) }
+    var gridLayoutEnabled by remember { mutableStateOf(skinStore.gridLayoutEnabled()) }
+    val shell: AppShell = remember(currentSkinId, gridLayoutEnabled) {
+        SkinShellResolver.resolveById(currentSkinId).withGridLayout(gridLayoutEnabled)
+    }
+    return SkinShellState(
+        shell = shell,
+        currentSkinId = currentSkinId,
+        panelCoverSize = panelCoverSize,
+        panelCoverCorner = panelCoverCorner,
+        gridLayoutEnabled = gridLayoutEnabled,
+        onSkinSelected = { id ->
+            currentSkinId = id
+            skinStore.setActiveId(id)
+            panelCoverSize = skinStore.panelCoverSize(id)
+            panelCoverCorner = skinStore.panelCoverCorner(id)
+        },
+        onGridLayoutChange = { enabled ->
+            gridLayoutEnabled = enabled
+            skinStore.setGridLayoutEnabled(enabled)
+        },
+        onPanelCoverSizeChange = { v ->
+            panelCoverSize = v
+            skinStore.setPanelCoverSize(currentSkinId, v)
+        },
+        onPanelCoverCornerChange = { v ->
+            panelCoverCorner = v
+            skinStore.setPanelCoverCorner(currentSkinId, v)
+        },
+    )
 }
 
 @Composable

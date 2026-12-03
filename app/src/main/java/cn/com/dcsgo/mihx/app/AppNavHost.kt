@@ -545,8 +545,8 @@ fun AppNavHost(
             val moodTagCounts by moodTimeSlotViewModel.tagCounts.collectAsStateWithLifecycle()
             val moodLibrarySize by moodTimeSlotViewModel.librarySize.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) { moodTimeSlotViewModel.loadStats() }
-            var editingSlot by remember { mutableStateOf<cn.com.dcsgo.mihx.core.model.TimeSlotConfig?>(null) }
-            var showAddDialog by remember { mutableStateOf(false) }
+            var editingSlotId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var showAddDialog by rememberSaveable { mutableStateOf(false) }
             var moodNowMinute by remember { mutableStateOf(currentMinuteOfDay()) }
             LaunchedEffect(Unit) {
                 while (true) {
@@ -567,7 +567,7 @@ fun AppNavHost(
                     librarySize = moodLibrarySize,
                     nowMinuteOfDay = moodNowMinute,
                     wordPreferences = moodWordPrefs,
-                    dialogVisible = editingSlot != null || showAddDialog,
+                    dialogVisible = editingSlotId != null || showAddDialog,
                 ),
                 actions = MoodTimeSlotRouteActions(
                     onBack = navController::navigateUp,
@@ -581,7 +581,7 @@ fun AppNavHost(
                             }
                         )
                     },
-                    onEditSlot = { editingSlot = it },
+                    onEditSlot = { editingSlotId = it.id },
                     onDeleteSlot = { id ->
                         moodTimeSlotViewModel.delete(id)
                         showToast("已删除时段配置")
@@ -595,7 +595,7 @@ fun AppNavHost(
                 ),
                 showToast = showToast,
             )
-            val editing = editingSlot
+            val editing = editingSlotId?.let { id -> moodConfigs.firstOrNull { it.id == id } }
             if (editing != null || showAddDialog) {
                 MoodSlotEditDialog(
                     editing = editing,
@@ -609,13 +609,13 @@ fun AppNavHost(
                     availableTags = moodTagCounts.map { it.tag },
 
                     onDismiss = {
-                        editingSlot = null
+                        editingSlotId = null
                         showAddDialog = false
                     },
                     onSave = { config ->
                         moodTimeSlotViewModel.save(config) { success, message ->
                             if (success) {
-                                editingSlot = null
+                                editingSlotId = null
                                 showAddDialog = false
                                 showToast("已保存时段配置")
                             } else {

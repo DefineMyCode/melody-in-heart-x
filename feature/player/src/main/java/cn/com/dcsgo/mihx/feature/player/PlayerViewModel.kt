@@ -298,6 +298,9 @@ class PlayerViewModel @Inject constructor(
     suspend fun loadPlaybackStatsSnapshot(): PlaybackStatsSnapshot =
         cachedStatsSnapshot ?: refreshPlaybackStatsSnapshot()
 
+    /** 当前缓存的统计快照（可能为 null）。供 UI 先渲染缓存、再调用一次 refresh 刷新，避免重复查询。 */
+    fun peekCachedStatsSnapshot(): PlaybackStatsSnapshot? = cachedStatsSnapshot
+
     /** 强制从 DB 重取快照并更新缓存（USER 页 onRefresh / 手动下拉时用） */
     suspend fun refreshPlaybackStatsSnapshot(): PlaybackStatsSnapshot =
         statsSnapshotMutex.withLock {

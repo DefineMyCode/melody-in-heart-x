@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -1148,16 +1149,18 @@ internal class NarrowFlowSync(
     private val sleepTimerRemainingMs: MutableStateFlow<Long>,
 ) {
     fun update(transform: (PlayerUiState) -> PlayerUiState) {
-        val previous = uiState.value
-        var next: PlayerUiState = previous
-        uiState.update { current ->
-            next = transform(current)
-            next
+        // previous 必须在原子更新内捕获：先读 uiState.value 再 update 会在并发写时拿到过期快照，
+        // 导致窄流比较失真（漏推/误推）。用 updateAndGet 原子地拿到真正的旧值/新值。
+        var previous: PlayerUiState? = null
+        val next = uiState.updateAndGet { current ->
+            previous = current
+            transform(current)
         }
-        if (next.currentPositionMs != previous.currentPositionMs) {
+        val prev = previous ?: return
+        if (next.currentPositionMs != prev.currentPositionMs) {
             positionMs.value = next.currentPositionMs
         }
-        if (next.sleepTimerRemainingMs != previous.sleepTimerRemainingMs) {
+        if (next.sleepTimerRemainingMs != prev.sleepTimerRemainingMs) {
             sleepTimerRemainingMs.value = next.sleepTimerRemainingMs
         }
     }

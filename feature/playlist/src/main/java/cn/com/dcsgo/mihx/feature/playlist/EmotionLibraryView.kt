@@ -107,7 +107,7 @@ fun EmotionLibraryView(
         )
     }
     val tagOptions = remember(rows) { rows.flatMap { it.tags }.distinct().sorted() }
-    val filteredSongs = filtered.map { it.song }
+    val filteredSongs = remember(filtered) { filtered.map { it.song } }
     val selectedSongs = selection.selectedSongs(filteredSongs)
 
     // 定位当前播放：滚动由按钮触发，命中行做一次高亮闪现

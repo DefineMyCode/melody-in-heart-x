@@ -109,7 +109,7 @@ class PlayDurationTracker(
         // 初始化新歌曲的计时：从 0 或恢复点开始
         currentSongId = songId
         currentSongDurationMs = durationMs
-        currentPlayDurationMs.set(initialPlayedMs.coerceIn(0L, durationMs))
+        currentPlayDurationMs.set(initialPlayedMs.coerceIn(0L, durationMs.coerceAtLeast(0L)))
         lastUpdateTimeMs.set(System.currentTimeMillis())
         isPlaying.set(true)
 

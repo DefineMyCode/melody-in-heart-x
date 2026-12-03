@@ -192,7 +192,11 @@ class FfmpegPcmDecoder @Inject constructor() {
             AppLog.warning(TAG, "ffmpeg decode failed mime=$mime: ${e.message}", e)
             null
         } finally {
-            try { decoder.release() } catch (ignored: Exception) { }
+            try {
+                decoder.release()
+            } catch (t: Throwable) {
+                AppLog.warning(TAG, "ffmpeg decoder.release failed: ${t.message}", null)
+            }
         }
     }
 

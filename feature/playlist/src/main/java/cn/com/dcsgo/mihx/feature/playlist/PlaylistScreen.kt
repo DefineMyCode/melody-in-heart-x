@@ -492,7 +492,7 @@ private fun PlaylistDetailView(
             orderedSongIds = songs.map { it.id }
         }
     }
-    val orderedSongs = orderedSongIds.mapNotNull { songsById[it] }
+    val orderedSongs = remember(orderedSongIds, songsById) { orderedSongIds.mapNotNull { songsById[it] } }
 
     // 多选 / 搜索状态
     val selection = rememberSongSelectionController()

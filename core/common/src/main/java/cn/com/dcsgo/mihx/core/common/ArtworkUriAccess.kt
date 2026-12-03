@@ -81,6 +81,8 @@ object ArtworkUriAccess {
     fun grantRead(context: Context, uri: Uri?) {
         if (!isOwnArtworkUri(context, uri)) return
         val target = uri ?: return
+        // 进程级去重表加容量上限，防止长期播放海量歌曲导致无界增长（超限清空仅退化为重新授权一次）
+        if (grantedUris.size >= 512) grantedUris.clear()
         if (!grantedUris.add(target.toString())) return
         for (grantTarget in GRANT_TARGETS) {
             try {

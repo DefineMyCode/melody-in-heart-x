@@ -313,7 +313,14 @@ internal fun WeekBarChart(
     weekDays: List<DayDuration>,
     modifier: Modifier = Modifier,
 ) {
-    val today = androidx.compose.runtime.remember { LocalDate.now() }
+    // 每分钟刷新“今天”，让跨天时高亮自动迁移（不用 remember 把日期永远固定）
+    val todayState = androidx.compose.runtime.produceState(initialValue = LocalDate.now()) {
+        while (true) {
+            value = LocalDate.now()
+            kotlinx.coroutines.delay(60_000L)
+        }
+    }
+    val today = todayState.value
     val maxMs = (weekDays.maxOfOrNull { it.durationMs } ?: 0L).coerceAtLeast(1L)
     Row(
         modifier = modifier.fillMaxWidth().height(150.dp),

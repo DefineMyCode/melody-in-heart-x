@@ -65,6 +65,7 @@ import cn.com.dcsgo.mihx.ui.components.AutoDismissToasts
 import cn.com.dcsgo.mihx.ui.components.EmotionCorrectionController
 import cn.com.dcsgo.mihx.ui.components.LocalEmotionCorrectionController
 import cn.com.dcsgo.mihx.ui.components.ToastHost
+import cn.com.dcsgo.mihx.ui.components.ToastHostState
 import cn.com.dcsgo.mihx.ui.components.rememberToastHost
 import cn.com.dcsgo.mihx.ui.theme.LocalPlaybackPanelTokens
 import cn.com.dcsgo.mihx.ui.theme.MusicplayerTheme
@@ -223,33 +224,34 @@ fun AppRoot(
         skinStore.setPanelCoverCorner(currentSkinId, v)
     }
 
-    MusicplayerTheme(darkTheme = isDarkTheme, variant = themeVariant) {
-        SyncSystemBarsAppearance(isDarkTheme)
-        // 样式切换里保留的「播放面板封面边长/圆角」通过 LocalPlaybackPanelTokens 实时下发:
-        //  - 任一为 null → 落到默认 PlaybackPanelTokens()(与改造前硬编码一致)
-        //  - 任一非 null → 用对应值,其余字段仍走默认值(当前仅这两个旋钮被样式切换覆盖)
-        val panelOverride = PlaybackPanelTokens(
-            coverSizeDp = panelCoverSize ?: PlaybackPanelTokens().coverSizeDp,
-            coverCornerDp = panelCoverCorner ?: PlaybackPanelTokens().coverCornerDp,
-        )
-        CompositionLocalProvider(LocalPlaybackPanelTokens provides panelOverride) {
-        // 全站统一的"情绪校准"入口: 任何渲染歌曲详情对话框的页面
-        // (曲库/歌手/专辑/本地音乐/播放页/详情页)自动获得"不像？标记"能力
-        CompositionLocalProvider(
-            LocalEmotionCorrectionController provides remember(emotionViewModel) {
-                object : EmotionCorrectionController {
-                    override suspend fun save(songId: Int, words: Set<String>): Boolean {
-                        val ok = mediaMetadataViewModel.saveEmotionCorrection(songId, words)
-                        if (ok) {
-                            emotionViewModel.refresh()
-                        } else {
-                            toastHost.showToast("这首歌还没完成分析")
-                        }
-                        return ok
-                    }
+    // 样式切换里保留的「播放面板封面边长/圆角」通过 LocalPlaybackPanelTokens 实时下发:
+    //  - 任一为 null → 落到默认 PlaybackPanelTokens()(与改造前硬编码一致)
+    //  - 任一非 null → 用对应值,其余字段仍走默认值(当前仅这两个旋钮被样式切换覆盖)
+    val panelOverride = PlaybackPanelTokens(
+        coverSizeDp = panelCoverSize ?: PlaybackPanelTokens().coverSizeDp,
+        coverCornerDp = panelCoverCorner ?: PlaybackPanelTokens().coverCornerDp,
+    )
+    // 全站统一的"情绪校准"入口: 任何渲染歌曲详情对话框的页面
+    // (曲库/歌手/专辑/本地音乐/播放页/详情页)自动获得"不像？标记"能力
+    val emotionCorrectionController = remember(emotionViewModel) {
+        object : EmotionCorrectionController {
+            override suspend fun save(songId: Int, words: Set<String>): Boolean {
+                val ok = mediaMetadataViewModel.saveEmotionCorrection(songId, words)
+                if (ok) {
+                    emotionViewModel.refresh()
+                } else {
+                    toastHost.showToast("这首歌还没完成分析")
                 }
-            },
-        ) {
+                return ok
+            }
+        }
+    }
+    AppRootThemeHost(
+        isDarkTheme = isDarkTheme,
+        themeVariant = themeVariant,
+        panelOverride = panelOverride,
+        emotionCorrectionController = emotionCorrectionController,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -506,16 +508,40 @@ fun AppRoot(
                 onDismiss = { showQueueSheet = false },
             )
 
-            ToastHost(toastHost = toastHost)
-            AutoDismissToasts(toastHost = toastHost, durationMs = 2000L)
+            AppRootOverlays(toastHost = toastHost, isLoading = uiState.isLoading)
+        }
 
-            // 启动加载阶段：覆盖一层启动画面，避免加载中露出未就绪的界面
-            if (uiState.isLoading) {
-                LoadingSplash()
+    }
+}
+
+@Composable
+private fun AppRootThemeHost(
+    isDarkTheme: Boolean,
+    themeVariant: ThemeVariant,
+    panelOverride: PlaybackPanelTokens,
+    emotionCorrectionController: EmotionCorrectionController,
+    content: @Composable () -> Unit,
+) {
+    MusicplayerTheme(darkTheme = isDarkTheme, variant = themeVariant) {
+        SyncSystemBarsAppearance(isDarkTheme)
+        CompositionLocalProvider(LocalPlaybackPanelTokens provides panelOverride) {
+            CompositionLocalProvider(LocalEmotionCorrectionController provides emotionCorrectionController) {
+                content()
             }
         }
-        }
-        }
+    }
+}
+
+@Composable
+private fun AppRootOverlays(
+    toastHost: ToastHostState,
+    isLoading: Boolean,
+) {
+    ToastHost(toastHost = toastHost)
+    AutoDismissToasts(toastHost = toastHost, durationMs = 2000L)
+    // 启动加载阶段：覆盖一层启动画面，避免加载中露出未就绪的界面
+    if (isLoading) {
+        LoadingSplash()
     }
 }
 

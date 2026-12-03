@@ -97,6 +97,7 @@ fun PlaybackStatsScreen(
                 top = snapshot.weeklyTop,
                 songs = songs,
                 currentSong = currentSong,
+                isPlaying = isPlaying,
                 emptyText = "本周还没有播放记录",
                 onSongClick = onSongClick,
             )
@@ -106,6 +107,7 @@ fun PlaybackStatsScreen(
                 top = snapshot.monthlyTop,
                 songs = songs,
                 currentSong = currentSong,
+                isPlaying = isPlaying,
                 emptyText = "本月还没有播放记录",
                 onSongClick = onSongClick,
             )
@@ -340,6 +342,7 @@ private fun TopPreview(
     top: List<Pair<Int, Int>>,
     songs: List<Song>,
     currentSong: Song?,
+    isPlaying: Boolean,
     emptyText: String,
     onSongClick: (Song) -> Unit,
 ) {
@@ -361,7 +364,7 @@ private fun TopPreview(
             rank = index + 1,
             song = song,
             playCount = count,
-            isPlaying = song.id == currentSong?.id,
+            isPlaying = isPlaying && song.id == currentSong?.id,
             onClick = { onSongClick(song) },
         )
     }

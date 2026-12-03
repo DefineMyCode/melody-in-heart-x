@@ -105,6 +105,12 @@ fun VersionComparisonScreen(
     }
     // 仅在歌曲列表变化时重置对比基准；元数据异步回填不应重置用户手动选择
     var referenceIndex by remember(songs) { mutableStateOf(comparison.recommendedIndex) }
+    // 用户一旦手动选过基准，就不再被“推荐索引异步回填”覆盖；
+    // 未手动选择时，metadata 加载后推荐变化要同步过来（否则首屏推荐/已选不一致）。
+    var userPickedReference by remember(songs) { mutableStateOf(false) }
+    LaunchedEffect(comparison.recommendedIndex) {
+        if (!userPickedReference) referenceIndex = comparison.recommendedIndex
+    }
     var showCommon by remember { mutableStateOf(false) }
 
     // ── 删除确认 ──
@@ -218,7 +224,7 @@ fun VersionComparisonScreen(
                     referenceIndex = referenceIndex,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
-                    onSelectReference = { referenceIndex = it },
+                    onSelectReference = { userPickedReference = true; referenceIndex = it },
                     onDelete = { songToDelete = it },
                 )
 
@@ -236,7 +242,7 @@ fun VersionComparisonScreen(
                 ComparisonTableCard(
                     comparison = comparison,
                     referenceIndex = referenceIndex,
-                    onSelectReference = { referenceIndex = it },
+                    onSelectReference = { userPickedReference = true; referenceIndex = it },
                 )
 
                 FilePathCard(
@@ -244,7 +250,7 @@ fun VersionComparisonScreen(
                     songInfos = versionInfos,
                     loadFinished = loadFinished,
                     referenceIndex = referenceIndex,
-                    onSelectReference = { referenceIndex = it },
+                    onSelectReference = { userPickedReference = true; referenceIndex = it },
                     onDelete = { songToDelete = it },
                     onDetach = { onDetachVersion(it) },
                     onReassign = { songToReassign = it },

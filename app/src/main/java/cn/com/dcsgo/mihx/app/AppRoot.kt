@@ -308,163 +308,21 @@ fun AppRoot(
                 )
             }
 
-            // P3：全局播放抽屉。仅当骨架声明 playerEntry = SHEET 时可能为 true。
-            //
-            // 抽屉是**全局浮层**，内部自己维护**当前内容**（播放页 / 歌词 / 歌手 / 专辑，
-            // 见 `PlayerSheetContent`）——导航**完全不碰主导航栈**：
-            //  - 系统返回键由抽屉自己的窗口消费 → onDismiss → 退回播放页；
-            //  - 页面内返回按钮走同一套内容切换；
-            // 两条路天然一致，也不存在与 NavHost 的 PredictiveBackHandler 抢返回键的问题
-            //（2026-10-24 真机连踩两次，见 P3 文档的"弯路"一节）。
-            //
-            // ⚠️ 内容是**单层状态**、不是叠栈：详情与详情之间是替换——
-            // 从"其他专辑"点进另一个专辑，返回回的是**播放抽屉**，不回上一个专辑。
-            PlayerSheetHost(
-                isShown = showPlayerSheet,
-                // sheet 内挂焦点协调的 ToastHost:只让聚焦窗口画,不双 toast 也不被遮(2026-10-01)。
+            AppRootPlayerSheets(
+                playerViewModel = playerViewModel,
+                mediaMetadataViewModel = mediaMetadataViewModel,
+                playlistResumeViewModel = playlistResumeViewModel,
+                settingsViewModel = settingsViewModel,
                 toastHost = toastHost,
-                // 返回：先退一层内容（详情 → 播放页），退到底才关抽屉。
-                onDismiss = {
-                    val previous = previousPlayerSheetContent(sheetContent)
-                    if (previous != null) {
-                        sheetContent = previous
-                    } else {
-                        showPlayerSheet = false
-                    }
-                },
-                // 系统返回键：抽屉内还有上一层（详情/歌词）时，退回上一层而不是关抽屉。
-                // 接线在 PlayerSheetHost 的**内容里**（它比 M3 自己那条注册得晚 → 优先级更高）。
-                hasInnerContent = previousPlayerSheetContent(sheetContent) != null,
-                onBackToPreviousContent = {
-                    sheetContent = previousPlayerSheetContent(sheetContent)
-                        ?: PlayerSheetContent.Player
-                },
-            ) {
-                when (val page = sheetContent) {
-                    is PlayerSheetContent.Player -> NowPlayingSurface(
-                        playerViewModel = playerViewModel,
-                        uiState = uiState,
-                        onShowQueue = { showQueueSheet = true },
-                        loadSongInfo = mediaMetadataViewModel::songInfo,
-                        showToast = toastHost::showToast,
-                        deleteSongWithToast = ::deleteSongWithToast,
-                        playlistResumeViewModel = playlistResumeViewModel,
-                        topContentPaddingDp = 16.dp,
-                        onNavigateToLyrics = { sheetContent = PlayerSheetContent.Lyrics },
-                        onNavigateToArtist = { artistName ->
-                            sheetContent = PlayerSheetContent.Artist(artistName)
-                        },
-                        onNavigateToAlbum = { albumName ->
-                            sheetContent = PlayerSheetContent.Album(albumName)
-                        },
-                    )
-
-                    is PlayerSheetContent.Lyrics -> LyricsRoute(
-                        state = LyricsRouteState(
-                            currentSong = uiState.currentSong,
-                            currentPositionMs = playerViewModel.positionMs,
-                            isPlaying = uiState.isPlaying,
-                            fontScale = lyricFontScale,
-                        ),
-                        actions = LyricsRouteActions(
-                            onBackClick = { sheetContent = PlayerSheetContent.Player },
-                            onSeekTo = playerViewModel::seekTo,
-                            onFontScaleChange = settingsViewModel::setLyricFontScale,
-                        ),
-                        loadLyrics = mediaMetadataViewModel::lyricsFor,
-                    )
-
-                    // ⚠️ `key(名字)`：详情页内部的分段选择器是 rememberSaveable，
-                    // 抽屉里所有详情页组合在同一个槽位 → 不加 key 的话，
-                    // 从专辑 A 切到专辑 B 会**沿用** A 的分段（停在"其他专辑"而不是"歌曲"）。
-                    // 加 key 后换页即换组合槽，保存态自然重置 ✓
-                    is PlayerSheetContent.Artist -> key(page.name) {
-                        ArtistDetailRoute(
-                            state = ArtistDetailRouteState(
-                                artistName = page.name,
-                                songs = sharedLibrarySongs,
-                                playlists = uiState.playlists,
-                                currentSong = uiState.currentSong,
-                                isPlaying = uiState.isPlaying,
-                            ),
-                            actions = ArtistDetailRouteActions(
-                                onBack = { sheetContent = PlayerSheetContent.Player },
-                                onSongClick = { song, contextSongs ->
-                                    playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
-                                    playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
-                                },
-                                onAlbumClick = { albumName ->
-                                    sheetContent = PlayerSheetContent.Album(albumName)
-                                },
-                                onAddSongToPlaylist = { song, playlist ->
-                                    playerViewModel.addSongToPlaylist(playlist.id, song.id)
-                                },
-                                onAddSongsToPlaylist = { songs, playlist ->
-                                    songs.count { song ->
-                                        playerViewModel.addSongToPlaylist(playlist.id, song.id)
-                                    }
-                                },
-                                onCreatePlaylistWithResult = playerViewModel::createPlaylist,
-                            ),
-                            loadSongInfo = mediaMetadataViewModel::songInfo,
-                            showToast = toastHost::showToast,
-                        )
-                    }
-
-                    is PlayerSheetContent.Album -> key(page.name) {
-                        AlbumDetailRoute(
-                            state = AlbumDetailRouteState(
-                                albumName = page.name,
-                                songs = sharedLibrarySongs,
-                                playlists = uiState.playlists,
-                                currentSong = uiState.currentSong,
-                                isPlaying = uiState.isPlaying,
-                            ),
-                            actions = AlbumDetailRouteActions(
-                                onBack = { sheetContent = PlayerSheetContent.Player },
-                                onSongClick = { song, contextSongs ->
-                                    playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
-                                    playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
-                                },
-                                onAlbumClick = { albumName ->
-                                    sheetContent = PlayerSheetContent.Album(albumName)
-                                },
-                                onAddSongToPlaylist = { song, playlist ->
-                                    playerViewModel.addSongToPlaylist(playlist.id, song.id)
-                                },
-                                onAddSongsToPlaylist = { songs, playlist ->
-                                    songs.count { song ->
-                                        playerViewModel.addSongToPlaylist(playlist.id, song.id)
-                                    }
-                                },
-                                onCreatePlaylistWithResult = playerViewModel::createPlaylist,
-                            ),
-                            loadSongInfo = mediaMetadataViewModel::songInfo,
-                            showToast = toastHost::showToast,
-                        )
-                    }
-                }
-            }
-
-            PlayerQueueSheetHost(
-                playQueue = uiState.playQueue,
-                isShown = showQueueSheet,
-                // 同抽屉:队列 sheet 内也挂焦点协调的 ToastHost。
-                toastHost = toastHost,
-                currentSongId = uiState.currentSong?.id,
-                onSongClick = { index ->
-                    playerViewModel.playQueueItem(index)
-                    showQueueSheet = false
-                },
-                onRemoveSong = { index ->
-                    playerViewModel.removeFromPlayQueueAt(index)
-                    toastHost.showToast("已从播放队列移除")
-                },
-                onClearQueue = {
-                    playerViewModel.clearPlayQueue()
-                    toastHost.showToast("播放队列已清空")
-                },
-                onDismiss = { showQueueSheet = false },
+                sharedLibrarySongs = sharedLibrarySongs,
+                lyricFontScale = lyricFontScale,
+                showPlayerSheet = showPlayerSheet,
+                onShowPlayerSheetChange = { showPlayerSheet = it },
+                sheetContent = sheetContent,
+                onSheetContentChange = { sheetContent = it },
+                showQueueSheet = showQueueSheet,
+                onShowQueueSheetChange = { showQueueSheet = it },
+                deleteSongWithToast = ::deleteSongWithToast,
             )
 
             AppRootOverlays(toastHost = toastHost, isLoading = uiState.isLoading)

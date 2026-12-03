@@ -318,7 +318,7 @@ private fun DayTimeline(
 internal fun MoodTimeSlotScreen(
     state: MoodTimeSlotRouteState,
     actions: MoodTimeSlotRouteActions,
-    showToast: (String) -> Unit,
+
 ) {
     // 探索播放「重新探索」确认弹窗
     var showClearConfirm by remember { mutableStateOf(false) }

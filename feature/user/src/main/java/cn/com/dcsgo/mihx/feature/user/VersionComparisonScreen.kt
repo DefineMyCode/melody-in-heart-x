@@ -73,7 +73,10 @@ fun VersionComparisonScreen(
 ) {
     // ── 各版本完整元数据（文件路径 + 比特率，与「查看歌曲详情」同源） ──
     var versionInfos by remember { mutableStateOf<Map<Int, SongInfo>>(emptyMap()) }
+    // 元数据是否已加载完；用于把“一直加载中”区分为“加载完成但无数据/失败”。
+    var loadFinished by remember(songs) { mutableStateOf(false) }
     LaunchedEffect(songs) {
+        loadFinished = false
         val loaded = buildMap {
             songs.forEach { song ->
                 song.uri?.let {
@@ -82,6 +85,7 @@ fun VersionComparisonScreen(
             }
         }
         versionInfos = loaded
+        loadFinished = true
     }
 
     val comparison = remember(songs, versionInfos) {
@@ -231,6 +235,7 @@ fun VersionComparisonScreen(
                 FilePathCard(
                     versions = comparison.versions,
                     songInfos = versionInfos,
+                    loadFinished = loadFinished,
                     referenceIndex = referenceIndex,
                     onSelectReference = { referenceIndex = it },
                     onDelete = { songToDelete = it },

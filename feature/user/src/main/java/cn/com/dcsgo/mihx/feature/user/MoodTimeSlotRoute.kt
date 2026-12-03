@@ -51,11 +51,9 @@ data class MoodTimeSlotRouteActions(
 fun MoodTimeSlotRoute(
     state: MoodTimeSlotRouteState,
     actions: MoodTimeSlotRouteActions,
-    showToast: (String) -> Unit,
 ) {
     MoodTimeSlotScreen(
         state = state,
         actions = actions,
-        showToast = showToast,
     )
 }

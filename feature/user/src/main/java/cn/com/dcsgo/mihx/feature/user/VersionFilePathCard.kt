@@ -52,6 +52,7 @@ import cn.com.dcsgo.mihx.domain.playback.SongVersionComparer
 internal fun FilePathCard(
     versions: List<SongVersionComparer.VersionCard>,
     songInfos: Map<Int, SongInfo>,
+    loadFinished: Boolean,
     referenceIndex: Int,
     onSelectReference: (Int) -> Unit,
     onDelete: (Song) -> Unit,
@@ -84,7 +85,7 @@ internal fun FilePathCard(
             versions.forEachIndexed { index, card ->
                 val displayPath = songInfos[card.song.id]?.filePath
                     ?.takeIf { it.isNotBlank() }
-                    ?: "路径加载中…"
+                    ?: if (loadFinished) "无法获取路径（元数据读取失败或缺失）" else "路径加载中…"
                 val isReference = index == referenceIndex
                 val rowBg = if (isReference) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)

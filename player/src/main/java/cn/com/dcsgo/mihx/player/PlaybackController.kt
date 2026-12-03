@@ -306,12 +306,14 @@ class PlaybackController(
         // 快路径：控制器已就绪，直接执行（action 内部的字段写入经 @Volatile 保证可见性）
         val currentController = controller
         if (currentController != null) {
-            try {
+            // 快路径动作若抛异常，返回 false，避免上层（如 playSingle）误判动作已成功而启动计时/统计
+            return try {
                 action(currentController)
+                true
             } catch (e: Exception) {
                 AppLog.error(TAG, "Controller action failed (fast path)", e)
+                false
             }
-            return true
         }
         // 慢路径：未连接，入队待 drainPendingActions 消费。加锁保护 pendingActions 的
         // 读改写，与 drainPendingActions（主线程回调）和 release（任意线程）串行化。

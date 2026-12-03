@@ -83,6 +83,7 @@ class BluetoothStateManager(private val context: Context) {
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bluetoothA2dp: BluetoothA2dp? = null
     private var bluetoothHeadset: BluetoothHeadset? = null
+    private var receiverRegistered = false
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
@@ -146,6 +147,8 @@ class BluetoothStateManager(private val context: Context) {
      */
     @SuppressLint("MissingPermission")
     fun initialize() {
+        // 幂等：重复开启蓝牙监听（启动路径 + 设置开关）时不再重复 registerReceiver（否则抛 IllegalArgumentException 崩溃）
+        if (receiverRegistered) return
         if (!hasBluetoothConnectPermission()) {
             AppLog.info(TAG, "Bluetooth monitoring skipped until permission is granted")
             return
@@ -166,6 +169,7 @@ class BluetoothStateManager(private val context: Context) {
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
         }
         context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        receiverRegistered = true
 
         // 初始化 A2DP 和 Headset profile 监听器
         bluetoothAdapter?.let { adapter ->

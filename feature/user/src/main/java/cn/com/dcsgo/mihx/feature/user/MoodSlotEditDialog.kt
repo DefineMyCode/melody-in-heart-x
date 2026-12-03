@@ -175,7 +175,7 @@ fun MoodSlotEditDialog(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                availableTags.take(12).forEach { tag ->
+                availableTags.forEach { tag ->
                     MoodTagChip(
                         label = tag,
                         songCount = tagCounts[tag] ?: 0,
@@ -191,7 +191,7 @@ fun MoodSlotEditDialog(
             }
 
             // ── 排除情绪词条 ──
-            val excludedCandidates = availableTags.take(12).filterNot { it in tags }
+            val excludedCandidates = availableTags.filterNot { it in tags }
             if (excludedCandidates.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 FieldLabel("排除情绪词条")

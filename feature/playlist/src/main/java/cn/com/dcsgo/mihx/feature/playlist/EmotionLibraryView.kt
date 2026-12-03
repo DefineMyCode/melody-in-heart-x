@@ -100,11 +100,7 @@ fun EmotionLibraryView(
                     row.song.title.contains(searchQuery, ignoreCase = true) ||
                     row.song.artist.contains(searchQuery, ignoreCase = true)) &&
                 (selectedTags.isEmpty() || row.tags.any { it in selectedTags })
-        }.sortedWith(
-            compareByDescending<EmotionSongUiRow> { it.corrected }
-                .thenByDescending { it.tags.isNotEmpty() }
-                .thenBy { it.song.title }
-        )
+        }.sortedByDescending { it.song.id } // 按导入时间降序：id 自增即导入顺序，越大越晚导入，排越前
     }
     val tagOptions = remember(rows) { rows.flatMap { it.tags }.distinct().sorted() }
     val filteredSongs = remember(filtered) { filtered.map { it.song } }

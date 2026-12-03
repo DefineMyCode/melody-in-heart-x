@@ -288,9 +288,10 @@ fun AppNavHost(
         ) { backStackEntry ->
             val playlistId = backStackEntry.arguments?.getInt(AppRoutes.PLAYLIST_ID)
             val selectedPlaylist = uiState.playlists.firstOrNull { playlist -> playlist.id == playlistId }
-            val resume by playlistResumeViewModel
-                .observeResume(playlistId ?: -1)
-                .collectAsStateWithLifecycle(initialValue = null)
+            val resumeFlow = remember(playlistId) {
+                playlistResumeViewModel.observeResume(playlistId ?: -1)
+            }
+            val resume by resumeFlow.collectAsStateWithLifecycle(initialValue = null)
             // 解析 + 过滤:记录的歌不在歌单里/文件不可播(uri==null)则不显示
             val resumeSong = selectedPlaylist?.let { playlist ->
                 resolveResumeSong(resume, uiState.songs, playlist.songIds.toSet())

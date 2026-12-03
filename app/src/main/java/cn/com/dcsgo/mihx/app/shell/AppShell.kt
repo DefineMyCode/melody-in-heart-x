@@ -108,6 +108,7 @@ object RouteAffinity {
         AppRoutes.SONG_TOP_LIST_FULL,
         AppRoutes.EMOTION_ANALYSIS,
         AppRoutes.MOOD_TIME_SLOT,
+        AppRoutes.DUPLICATE_DETAIL,
     )
 
     /** 「曲库」分支下的精确子页面（前缀匹配的另见 [PLAYLIST_PREFIXES]）。 */
@@ -115,6 +116,7 @@ object RouteAffinity {
         AppRoutes.PLAYLIST,
         AppRoutes.VERSION_MANAGEMENT,
         AppRoutes.QUICK_SKIP_SONGS,
+        AppRoutes.STORAGE_STATS,
     )
 
     /** 「曲库」分支下按前缀归属的子页面。 */

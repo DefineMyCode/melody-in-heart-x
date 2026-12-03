@@ -57,8 +57,14 @@ fun rememberPermissionCoordinator(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         val pendingRequest = pendingViewModel.pending
+        val pendingKind = pendingViewModel.pendingKind
         pendingViewModel.pending = null
-        if (granted) {
+        pendingViewModel.pendingKind = PendingPermissionKind.CALLBACK
+        if (pendingKind == PendingPermissionKind.FOLDER_PICKER) {
+            // 文件夹选择不依赖旧的 launcher 闭包：用当前(旋转后新注册)的 launcher 打开，
+            // 修复“授权了但目录选择器不弹出”（旧闭包指向已重建前的 Activity）。
+            folderPickerLauncher.launch(null)
+        } else if (granted) {
             pendingRequest?.onGranted?.invoke()
         } else {
             if (pendingRequest?.onDenied != null) {
@@ -74,6 +80,7 @@ fun rememberPermissionCoordinator(
         deniedMessage: String,
         onGranted: () -> Unit,
         onDenied: (() -> Unit)? = null,
+        kind: PendingPermissionKind = PendingPermissionKind.CALLBACK,
     ) {
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
             onGranted()
@@ -83,6 +90,7 @@ fun rememberPermissionCoordinator(
                 onGranted = onGranted,
                 onDenied = onDenied,
             )
+            pendingViewModel.pendingKind = kind
             permissionLauncher.launch(permission)
         }
     }
@@ -97,6 +105,7 @@ fun rememberPermissionCoordinator(
                     deniedMessage = "未授予音频权限，仍可通过文件夹选择导入（扫描较慢）",
                     onGranted = { folderPickerLauncher.launch(null) },
                     onDenied = { folderPickerLauncher.launch(null) },
+                    kind = PendingPermissionKind.FOLDER_PICKER,
                 )
             },
             requestNotificationPermission = { onGranted ->
@@ -126,7 +135,11 @@ internal data class RuntimePermissionRequest(
     val onGranted: () -> Unit,
     val onDenied: (() -> Unit)? = null,
 )
+/** 待处理权限请求的类别：普通回调 vs 文件夹选择器（后者需用当前 launcher 打开）。 */
+internal enum class PendingPermissionKind { CALLBACK, FOLDER_PICKER }
+
 /** 持有待处理权限请求，跨配置变更(旋转)存活；由 [rememberPermissionCoordinator] 使用。 */
 internal class PermissionPendingViewModel : ViewModel() {
     var pending: RuntimePermissionRequest? = null
+    var pendingKind: PendingPermissionKind = PendingPermissionKind.CALLBACK
 }

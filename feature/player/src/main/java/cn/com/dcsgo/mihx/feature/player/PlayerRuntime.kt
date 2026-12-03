@@ -820,6 +820,9 @@ internal class PlayerRuntime(
                     "validateLocalFiles($mode) done: ${result.missingCount} missing, " +
                         "${result.metadataUpdatedCount} metadata updated",
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // 协程取消必须向上传播，不能被当作普通异常吞掉
+                throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "validateLocalFiles($mode) failed", e)
             } finally {

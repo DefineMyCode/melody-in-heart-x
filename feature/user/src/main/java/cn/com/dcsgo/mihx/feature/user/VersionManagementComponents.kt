@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,7 +159,7 @@ fun VersionGroupRow(
     onCompare: (() -> Unit)? = null,
 ) {
     // 展开状态：外部 forceExpanded 优先，否则用户手动控制
-    var userExpanded by remember(group.groupKey) { mutableStateOf(false) }
+    var userExpanded by rememberSaveable(group.groupKey) { mutableStateOf(false) }
     // forceExpanded（定位到当前播放触发）一旦生效就把用户态设为展开，
     // 这样定位的 force 撤除后分组仍保持展开，用户可再正常折叠（修复 locateGroupKey 永不清除导致无法折叠）。
     androidx.compose.runtime.LaunchedEffect(forceExpanded) {

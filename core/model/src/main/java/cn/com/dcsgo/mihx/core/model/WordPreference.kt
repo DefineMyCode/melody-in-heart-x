@@ -36,7 +36,7 @@ data class WordPreference(
         }
 
     /**
-     * 喜欢票占比（0~100，四舍五入）。
+     * 喜欢票占比（0~100，向下取整/截断）。
      *
      * UI 用它而不是**票数**显示：票重是「占比 ×100」（见
      * [cn.com.dcsgo.mihx.domain.playback.ExplorePlaybackPolicy.VOTE_WEIGHT_SCALE]），

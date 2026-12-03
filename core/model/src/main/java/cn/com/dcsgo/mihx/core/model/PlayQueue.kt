@@ -280,6 +280,11 @@ data class PlayQueue(
     }
 
     fun currentPlayOrderIds(sourceSongs: List<Song> = songs): List<Int> {
+        // 无显式顺序时按当前 playMode 派生（顺/逆/随机），而不是原样返回 sourceSongs 顺序，
+        // 与类文档「playOrderIds 为空时按 playMode 派生」契约一致（否则 REVERSE/SHUFFLE 退化）。
+        if (playOrderIds.isEmpty()) {
+            return buildPlayOrderIds(sourceSongs, currentIndex.coerceAtLeast(0), playMode)
+        }
         val remainingCounts = sourceSongs
             .groupingBy { it.id }
             .eachCount()

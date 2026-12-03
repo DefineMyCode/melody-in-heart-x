@@ -438,14 +438,11 @@ fun AppNavHost(
             LaunchedEffect(Unit) { emotionViewModel.observe(); emotionViewModel.refresh() }
             val snapshot by produceState(PlaybackStatsSnapshot.EMPTY) {
                 // C-2（评审 2026-09-03）：底层是 Room runBlocking 桥，DB 异常统一兜底空快照。
-                // 性能：先取缓存立即渲染（切页零等待），再后台刷新替换为新值。
-                runCatching { playerViewModel.loadPlaybackStatsSnapshot() }
-                    .onSuccess { value = it }
-                    .onFailure {
-                        AppLog.error("AppNavHost", "loadPlaybackStatsSnapshot failed: ${it.message}", it)
-                    }
+                // 先渲染缓存(切页零等待)，再刷新一次——只查一次 DB（旧实现 load 命中缓存后再 refresh
+                // 会多查一遍；无缓存时 load 自身已 refresh，同样重复）。
+                playerViewModel.peekCachedStatsSnapshot()?.let { value = it }
                 runCatching { playerViewModel.refreshPlaybackStatsSnapshot() }
-                    .onSuccess { if (it != value) value = it }
+                    .onSuccess { value = it }
                     .onFailure {
                         AppLog.error("AppNavHost", "refreshPlaybackStatsSnapshot failed: ${it.message}", it)
                     }
@@ -593,7 +590,7 @@ fun AppNavHost(
                     },
 
                 ),
-                showToast = showToast,
+
             )
             val editing = editingSlotId?.let { id -> moodConfigs.firstOrNull { it.id == id } }
             if (editing != null || showAddDialog) {
@@ -694,13 +691,9 @@ fun AppNavHost(
 
         composable(AppRoutes.PLAYBACK_STATS) {
             val snapshot by produceState(PlaybackStatsSnapshot.EMPTY) {
-                runCatching { playerViewModel.loadPlaybackStatsSnapshot() }
-                    .onSuccess { value = it }
-                    .onFailure {
-                        AppLog.error("AppNavHost", "loadPlaybackStatsSnapshot failed: ${it.message}", it)
-                    }
+                playerViewModel.peekCachedStatsSnapshot()?.let { value = it }
                 runCatching { playerViewModel.refreshPlaybackStatsSnapshot() }
-                    .onSuccess { if (it != value) value = it }
+                    .onSuccess { value = it }
                     .onFailure {
                         AppLog.error("AppNavHost", "refreshPlaybackStatsSnapshot failed: ${it.message}", it)
                     }

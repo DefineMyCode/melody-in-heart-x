@@ -13,6 +13,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.com.dcsgo.mihx.PersistableOpenDocumentTree
 
 class PermissionCoordinator internal constructor(
@@ -41,7 +43,9 @@ fun rememberPermissionCoordinator(
     val context = LocalContext.current
     val currentOnFolderSelected = rememberUpdatedState(onFolderSelected)
     val currentOnPermissionDenied = rememberUpdatedState(onPermissionDenied)
-    var pendingPermissionRequest by remember { mutableStateOf<RuntimePermissionRequest?>(null) }
+    // 待处理请求放 Activity 作用域 ViewModel：配置变更(旋转)重建后仍能拿到，
+    // 避免权限回调返回时 pendingRequest 已被清空导致「授权了但动作不执行」。
+    val pendingViewModel = viewModel<PermissionPendingViewModel>()
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = PersistableOpenDocumentTree,
@@ -52,8 +56,8 @@ fun rememberPermissionCoordinator(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val pendingRequest = pendingPermissionRequest
-        pendingPermissionRequest = null
+        val pendingRequest = pendingViewModel.pending
+        pendingViewModel.pending = null
         if (granted) {
             pendingRequest?.onGranted?.invoke()
         } else {
@@ -74,7 +78,7 @@ fun rememberPermissionCoordinator(
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
             onGranted()
         } else {
-            pendingPermissionRequest = RuntimePermissionRequest(
+            pendingViewModel.pending = RuntimePermissionRequest(
                 deniedMessage = deniedMessage,
                 onGranted = onGranted,
                 onDenied = onDenied,
@@ -117,8 +121,12 @@ fun rememberPermissionCoordinator(
     }
 }
 
-private data class RuntimePermissionRequest(
+internal data class RuntimePermissionRequest(
     val deniedMessage: String,
     val onGranted: () -> Unit,
     val onDenied: (() -> Unit)? = null,
 )
+/** 持有待处理权限请求，跨配置变更(旋转)存活；由 [rememberPermissionCoordinator] 使用。 */
+internal class PermissionPendingViewModel : ViewModel() {
+    var pending: RuntimePermissionRequest? = null
+}

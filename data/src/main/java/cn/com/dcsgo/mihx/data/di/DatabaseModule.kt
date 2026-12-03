@@ -39,5 +39,6 @@ object DatabaseModule {
     fun provideLegacyJsonMigration(
         @ApplicationContext context: Context,
         dao: MelodyDao,
-    ): LegacyJsonMigration = SharedPreferencesLegacyJsonMigration(context, dao)
+        database: MelodyDatabase,
+    ): LegacyJsonMigration = SharedPreferencesLegacyJsonMigration(context, dao, database = database)
 }

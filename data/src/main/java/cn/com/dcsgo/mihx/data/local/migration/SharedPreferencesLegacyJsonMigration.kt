@@ -2,12 +2,15 @@ package cn.com.dcsgo.mihx.data.local.migration
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.room.withTransaction
+import cn.com.dcsgo.mihx.data.local.MelodyDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.MigrationStateEntity
 
 class SharedPreferencesLegacyJsonMigration(
     private val context: Context? = null,
     private val dao: MelodyDao,
+    private val database: MelodyDatabase? = null,
     private val parser: LegacyJsonSnapshotParser = LegacyJsonSnapshotParser(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val sharedPreferencesProvider: (String) -> SharedPreferences = { name ->
@@ -20,6 +23,16 @@ class SharedPreferencesLegacyJsonMigration(
     },
 ) : LegacyJsonMigration {
     override suspend fun migrateIfNeeded() {
+        val db = database
+        if (db != null) {
+            // 多表写入放进同一事务：中断时整体回滚，下次启动可安全重试，避免半迁移状态。
+            db.withTransaction { runMigration() }
+        } else {
+            runMigration()
+        }
+    }
+
+    private suspend fun runMigration() {
         if (dao.migrationState(LEGACY_MIGRATION_NAME) != null) return
 
         val musicPrefs = sharedPreferencesProvider(LEGACY_PREFS_NAME)

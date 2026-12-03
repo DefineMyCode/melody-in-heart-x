@@ -67,13 +67,12 @@ android {
         }
         signingConfigs.getByName("debug")
     }
-    // 只对 release 相关打包任务在**执行期**校验，配置阶段不抛异常：
-    // 干净克隆/CI 无 keystore 时，test、assembleDebug 等照常；只有真正打包 release 才失败。
-    project.tasks.matching { t ->
-        val n = t.name
-        (n.startsWith("assemble") || n.startsWith("bundle") ||
-            n.startsWith("package") || n.startsWith("install")) && n.contains("Release")
-    }.configureEach {
+    // 只对真正产出 release 产物的打包任务在**执行期**校验，配置阶段不抛异常：
+    // 干净克隆/CI 无 keystore 时，test、assembleDebug 照常；check 会触发的
+    // packageReleaseResources 这类中间资源任务不再误伤，只有 assembleRelease / bundleRelease
+    // / packageRelease 才要求正式签名。
+    val releasePackagingTaskNames = setOf("assembleRelease", "bundleRelease", "packageRelease")
+    project.tasks.matching { it.name in releasePackagingTaskNames }.configureEach {
         val taskName = name
         doFirst {
             if (requireReleaseSigning && !hasReleaseKeystore) {

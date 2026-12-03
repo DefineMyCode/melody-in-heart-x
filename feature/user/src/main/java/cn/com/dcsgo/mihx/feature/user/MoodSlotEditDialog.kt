@@ -292,6 +292,7 @@ fun MoodSlotEditDialog(
                                     cn.com.dcsgo.mihx.domain.playback.SlotError.EXCLUDED_TAG_OVERLAP ->
                                         "排除词条不能与包含词条相同"
                                     cn.com.dcsgo.mihx.domain.playback.SlotError.ZERO_LENGTH -> "开始与结束时间不能相同"
+                                    cn.com.dcsgo.mihx.domain.playback.SlotError.OUT_OF_RANGE -> "时间需在 00:00–23:59 之间"
                                 }
                             is cn.com.dcsgo.mihx.domain.playback.SlotValidation.Conflict ->
                                 errorMessage = "时间段与「${validation.conflicting.name}」重叠，请调整"

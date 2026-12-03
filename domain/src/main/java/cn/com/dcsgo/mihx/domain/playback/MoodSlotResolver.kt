@@ -133,6 +133,9 @@ class MoodSlotResolver {
             SlotValidation.Invalid(SlotError.NO_TAGS)
         candidate.tags.any { it in candidate.excludedTags } ->
             SlotValidation.Invalid(SlotError.EXCLUDED_TAG_OVERLAP)
+        candidate.startMinutes !in 0 until TimeSlotConfig.MINUTES_PER_DAY ||
+            candidate.endMinutes !in 0 until TimeSlotConfig.MINUTES_PER_DAY ->
+            SlotValidation.Invalid(SlotError.OUT_OF_RANGE)
         candidate.startMinutes == candidate.endMinutes ->
             SlotValidation.Invalid(SlotError.ZERO_LENGTH)
         else -> {
@@ -190,4 +193,5 @@ enum class SlotError {
     NO_TAGS,
     EXCLUDED_TAG_OVERLAP,
     ZERO_LENGTH,
+    OUT_OF_RANGE,
 }

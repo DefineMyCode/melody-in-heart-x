@@ -151,6 +151,13 @@ fun VersionManagementScreen(
     // ── 强制展开的分组 key（用于快速定位后展开对应分组）
     var locateGroupKey by remember { mutableStateOf<String?>(null) }
     val locateHighlight = rememberLocateHighlightState()
+    // 定位是一次性动作：高亮闪一下后清除 forceExpanded 来源，避免分组被永久强制展开、无法手动折叠。
+    androidx.compose.runtime.LaunchedEffect(locateGroupKey) {
+        if (locateGroupKey != null) {
+            kotlinx.coroutines.delay(1600)
+            locateGroupKey = null
+        }
+    }
 
     // ── LazyColumn 滚动状态
     val listState = rememberLazyListState()

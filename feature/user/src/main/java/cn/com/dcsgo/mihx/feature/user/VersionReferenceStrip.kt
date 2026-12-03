@@ -108,8 +108,9 @@ private fun VersionCardItem(
                 // 角标：推荐 / 选中 / 播放中
                 if (card.isRecommended) {
                     RecommendBadge(modifier = Modifier.align(Alignment.TopStart))
-                }
-                if (isReference) {
+                } else if (isReference) {
+                    // 仅当非推荐版本被选中时才显示「已选」；推荐版本默认即选中，用「推荐」角标表达，
+                    // 避免默认首屏「推荐」被「已选」完全遮挡而看不到推荐信息。
                     SelectedBadge(modifier = Modifier.align(Alignment.TopStart))
                 }
                 if (isCurrentPlaying) {

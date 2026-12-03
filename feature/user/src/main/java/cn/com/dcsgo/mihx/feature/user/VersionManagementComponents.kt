@@ -159,6 +159,11 @@ fun VersionGroupRow(
 ) {
     // 展开状态：外部 forceExpanded 优先，否则用户手动控制
     var userExpanded by remember(group.groupKey) { mutableStateOf(false) }
+    // forceExpanded（定位到当前播放触发）一旦生效就把用户态设为展开，
+    // 这样定位的 force 撤除后分组仍保持展开，用户可再正常折叠（修复 locateGroupKey 永不清除导致无法折叠）。
+    androidx.compose.runtime.LaunchedEffect(forceExpanded) {
+        if (forceExpanded) userExpanded = true
+    }
     val isExpanded = forceExpanded || userExpanded
 
     // 是否有版本正在播放（用于标题行高亮）

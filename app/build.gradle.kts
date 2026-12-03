@@ -51,26 +51,36 @@ android {
         }
     }
 
-    // release 签名决策与 requireReleaseSigning 开关放在 buildTypes 之外：
-    // verifyProductArchitecture 用正则按首个闭合花括号截断 release 块，块内嵌套花括号会把 isMinifyEnabled 检查截断
-    // 默认要求正式签名：缺 keystore.properties 时 assembleRelease 直接失败，避免误发 debug 签名包。
-    // 本地仅验证可显式 -PrequireReleaseSigning=false 回退 debug 签名。
+    // release 签名策略：**仅在真正构建 release 产物时**校验（taskGraph 阶段），
+    // 避免配置阶段抛异常导致干净克隆/CI 连 test、assembleDebug 都无法配置（评审 r2 high）。
+    // 决策放在 buildTypes 之外：verifyProductArchitecture 的正则按首个闭合花括号截断 release 块。
     val requireReleaseSigning = (project.findProperty("requireReleaseSigning") as? String)
         ?.toBooleanStrictOrNull() ?: true
-    val releaseSigningConfig = run {
-        val releaseConfig = signingConfigs.getByName("release")
-        when {
-            releaseConfig.storeFile != null -> releaseConfig
-            requireReleaseSigning -> throw org.gradle.api.GradleException(
-                "发布构建要求正式签名，但未找到 keystore.properties。" +
-                    "请在发布/CI 环境提供签名配置，或本地用 ./gradlew assembleRelease -PrequireReleaseSigning=false 跳过。",
+    val hasReleaseKeystore = signingConfigs.getByName("release").storeFile != null
+    val releaseSigningConfig = if (hasReleaseKeystore) {
+        signingConfigs.getByName("release")
+    } else {
+        if (!requireReleaseSigning) {
+            project.logger.warn(
+                "未找到 keystore.properties，release 回退使用 debug 签名（仅限本地验证，产物不可发布）。",
             )
-            else -> {
-                project.logger.warn(
-                    "未找到 keystore.properties，release 回退使用 debug 签名（仅限本地验证，产物不可发布）。" +
-                        "正式发布请传 -PrequireReleaseSigning=true。",
+        }
+        signingConfigs.getByName("debug")
+    }
+    // 只对 release 相关打包任务在**执行期**校验，配置阶段不抛异常：
+    // 干净克隆/CI 无 keystore 时，test、assembleDebug 等照常；只有真正打包 release 才失败。
+    project.tasks.matching { t ->
+        val n = t.name
+        (n.startsWith("assemble") || n.startsWith("bundle") ||
+            n.startsWith("package") || n.startsWith("install")) && n.contains("Release")
+    }.configureEach {
+        val taskName = name
+        doFirst {
+            if (requireReleaseSigning && !hasReleaseKeystore) {
+                throw org.gradle.api.GradleException(
+                    "发布构建要求正式签名，但未找到 keystore.properties（任务 '$taskName'）。" +
+                        "请提供签名配置，或本地用 ./gradlew assembleRelease -PrequireReleaseSigning=false。",
                 )
-                signingConfigs.getByName("debug")
             }
         }
     }

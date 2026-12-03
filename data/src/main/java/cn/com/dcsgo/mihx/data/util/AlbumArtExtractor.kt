@@ -194,7 +194,13 @@ object AlbumArtExtractor {
         var ownsHash = false
         try {
             val deadline = System.currentTimeMillis() + ART_WRITE_WAIT_MS
-            while (!inFlightArtHashes.add(hash)) {
+            while (true) {
+                if (inFlightArtHashes.add(hash)) {
+                    // 只有真正 add 成功（抢到写入权）才标记 ownsHash，finally 里据此移除标记；
+                    // 超时/中断 break 时 ownsHash 保持 false，绝不误删真正持有者的 in-flight 标记。
+                    ownsHash = true
+                    break
+                }
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0L) break
                 try {
@@ -210,14 +216,13 @@ object AlbumArtExtractor {
                     return shareableUri(ctx, artFile)
                 }
             }
-            // 循环正常退出说明本线程成功 add(hash) 获得写入权；
-            // 超时 break 时未 add 成功，不算持有（避免误删真正持有者的 hash 标记）
-            ownsHash = true
         } finally {
             artWriteLock.unlock()
         }
 
-        val tmpFile = File(cacheDir, "art_$hash.jpg.tmp")
+        // 每个写者用唯一临时文件：即便有超时后并发写入的写者，也不会共用同一个 .tmp 互相写坏；
+        // 最终 rename 到 artFile 是原子的，内容同哈希应一致，最后完成者胜出即可。
+        val tmpFile = File(cacheDir, "art_${hash}_${System.nanoTime()}.jpg.tmp")
         try {
             // 先采样解码到 ~512px 量级，避免整幅超大内嵌封面导致内存尖峰
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

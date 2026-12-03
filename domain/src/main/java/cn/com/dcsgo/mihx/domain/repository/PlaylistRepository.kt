@@ -44,6 +44,9 @@ interface PlaylistRepository {
      */
     fun addSongToPlaylist(playlistId: Int, songId: Int): Boolean
 
+    /** 批量加入歌单，返回实际新增数量（单次持锁/持久化，避免逐首 ANR）。 */
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int
+
     /**
      * 将歌曲从歌单移除。
      *

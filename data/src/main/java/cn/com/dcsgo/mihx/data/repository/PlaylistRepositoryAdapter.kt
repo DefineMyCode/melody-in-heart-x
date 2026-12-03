@@ -20,6 +20,9 @@ class PlaylistRepositoryAdapter @Inject constructor(
     override fun addSongToPlaylist(playlistId: Int, songId: Int): Boolean =
         musicRepository.addSongToPlaylist(playlistId, songId)
 
+    override fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int =
+        musicRepository.addSongsToPlaylist(playlistId, songIds)
+
     override fun removeSongFromPlaylist(playlistId: Int, songId: Int): Boolean =
         musicRepository.removeSongFromPlaylist(playlistId, songId)
 

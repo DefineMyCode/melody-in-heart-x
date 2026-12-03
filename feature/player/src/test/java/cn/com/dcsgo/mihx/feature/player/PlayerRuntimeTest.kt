@@ -235,6 +235,7 @@ class PlayerRuntimeTest {
         override fun deletePlaylist(playlistId: Int): Boolean = false
         override fun renamePlaylist(playlistId: Int, newName: String): Boolean = false
         override fun addSongToPlaylist(playlistId: Int, songId: Int): Boolean = false
+        override fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int = 0
         override fun removeSongFromPlaylist(playlistId: Int, songId: Int): Boolean = false
         override fun replacePlaylistSongs(playlistId: Int, songIds: List<Int>): Boolean = false
         override fun reorderPlaylist(playlistId: Int, orderedSongIds: List<Int>): Boolean = false
@@ -385,6 +386,7 @@ class PlayerRuntimeTest {
         override fun deletePlaylist(playlistId: Int) {}
         override fun renamePlaylist(playlistId: Int, newName: String): Boolean = false
         override fun addSongToPlaylist(playlistId: Int, songId: Int): Boolean = false
+        override fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int = 0
         override fun removeSongFromPlaylist(playlistId: Int, songId: Int) {}
         override fun reorderPlaylist(playlistId: Int, orderedSongIds: List<Int>) {}
         override fun isSongInPlaylist(playlistId: Int, songId: Int): Boolean = false

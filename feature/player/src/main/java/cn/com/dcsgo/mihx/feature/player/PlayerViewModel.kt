@@ -345,6 +345,11 @@ class PlayerViewModel @Inject constructor(
         return runtime.addSongToPlaylist(playlistId, songId)
     }
 
+    /** 批量加入歌单（单次持锁/持久化），返回实际新增数量。 */
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int {
+        return runtime.addSongsToPlaylist(playlistId, songIds)
+    }
+
     /** Removes a song from a playlist. */
     fun removeSongFromPlaylist(playlistId: Int, songId: Int) {
         runtime.removeSongFromPlaylist(playlistId, songId)

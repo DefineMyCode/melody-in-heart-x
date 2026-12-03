@@ -66,6 +66,9 @@ class PlayerPlaylistFacadeTest {
         private val playlists = mutableListOf<Playlist>()
         private var nextPlaylistId = 1
 
+        override fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int =
+            songIds.count { songId -> addSongToPlaylist(playlistId, songId) }
+
         override fun getSongsByPlaylist(playlist: Playlist, songs: List<Song>): List<Song> {
             val songIds = playlist.songIds.toSet()
             return songs.filter { it.id in songIds }

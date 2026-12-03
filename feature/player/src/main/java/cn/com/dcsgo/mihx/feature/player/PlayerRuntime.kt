@@ -914,6 +914,10 @@ internal class PlayerRuntime(
         return playlistFacade.addSongToPlaylist(playlistId, songId)
     }
 
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int {
+        return playlistFacade.addSongsToPlaylist(playlistId, songIds)
+    }
+
     fun removeSongFromPlaylist(playlistId: Int, songId: Int) {
         playlistFacade.removeSongFromPlaylist(playlistId, songId)
     }

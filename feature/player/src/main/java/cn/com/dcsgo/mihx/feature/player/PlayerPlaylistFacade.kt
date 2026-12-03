@@ -36,6 +36,12 @@ class PlayerPlaylistFacade(
         return result
     }
 
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int {
+        val added = playlistManager.addSongsToPlaylist(playlistId, songIds)
+        if (added > 0) refresh()
+        return added
+    }
+
     fun removeSongFromPlaylist(playlistId: Int, songId: Int) {
         playlistManager.removeSongFromPlaylist(playlistId, songId)
         refresh()

@@ -385,7 +385,7 @@ fun AppNavHost(
                         playerViewModel.addSongToPlaylist(playlist.id, song.id)
                     },
                     onAddSongsToPlaylist = { songs, playlist ->
-                        songs.count { song -> playerViewModel.addSongToPlaylist(playlist.id, song.id) }
+                        playerViewModel.addSongsToPlaylist(playlist.id, songs.map { it.id })
                     },
                     onCreatePlaylistWithResult = playerViewModel::createPlaylist,
                 ),
@@ -423,7 +423,7 @@ fun AppNavHost(
                         playerViewModel.addSongToPlaylist(playlist.id, song.id)
                     },
                     onAddSongsToPlaylist = { songs, playlist ->
-                        songs.count { song -> playerViewModel.addSongToPlaylist(playlist.id, song.id) }
+                        playerViewModel.addSongsToPlaylist(playlist.id, songs.map { it.id })
                     },
                     onCreatePlaylistWithResult = playerViewModel::createPlaylist,
                 ),
@@ -990,10 +990,7 @@ fun AppNavHost(
                         }
                     },
                     onAddSongsToPlaylist = { songs, playlist ->
-                        var added = 0
-                        songs.forEach { song ->
-                            if (playerViewModel.addSongToPlaylist(playlist.id, song.id)) added++
-                        }
+                        val added = playerViewModel.addSongsToPlaylist(playlist.id, songs.map { it.id })
                         showToast(
                             if (added > 0) "已将 $added 首歌曲添加到「${playlist.name}」"
                             else "这些歌曲已在「${playlist.name}」中",

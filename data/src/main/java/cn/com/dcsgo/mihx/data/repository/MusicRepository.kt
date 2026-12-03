@@ -642,6 +642,19 @@ class MusicRepository(
         addSongToPlaylistInternal(playlistId, songId)
     }
 
+    /**
+     * 批量加入歌单：单次持写锁、批量改内存、只持久化一次，避免逐首全量快照导致大列表加入时卡顿/ANR。
+     * @return 实际新增的歌曲数（已存在/无效跳过）
+     */
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int = lock.write {
+        var added = 0
+        songIds.forEach { songId ->
+            if (addSongToPlaylistInternal(playlistId, songId, persist = false)) added++
+        }
+        if (added > 0) persistPlaylists()
+        added
+    }
+
     /** 内部版本：不加锁，由调用方负责持有写锁 */
     private fun addSongToPlaylistInternal(playlistId: Int, songId: Int, persist: Boolean = true): Boolean {
         val index = playlists.indexOfFirst { it.id == playlistId }

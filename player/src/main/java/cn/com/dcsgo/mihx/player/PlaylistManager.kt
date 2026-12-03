@@ -28,6 +28,10 @@ class PlaylistManager(
         return playlistRepository.addSongToPlaylist(playlistId, songId)
     }
 
+    override fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int {
+        return playlistRepository.addSongsToPlaylist(playlistId, songIds)
+    }
+
     override fun removeSongFromPlaylist(playlistId: Int, songId: Int) {
         playlistRepository.removeSongFromPlaylist(playlistId, songId)
     }

@@ -9,6 +9,8 @@ interface PlaylistActions {
     fun deletePlaylist(playlistId: Int)
     fun renamePlaylist(playlistId: Int, newName: String): Boolean
     fun addSongToPlaylist(playlistId: Int, songId: Int): Boolean
+    /** 批量加入歌单，返回实际新增数量。 */
+    fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int
     fun removeSongFromPlaylist(playlistId: Int, songId: Int)
     fun reorderPlaylist(playlistId: Int, orderedSongIds: List<Int>)
     fun isSongInPlaylist(playlistId: Int, songId: Int): Boolean

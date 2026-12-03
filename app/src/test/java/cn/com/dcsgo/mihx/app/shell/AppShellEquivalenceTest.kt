@@ -124,6 +124,13 @@ class AppShellEquivalenceTest {
     }
 
     @Test
+    fun `storage stats and duplicate detail map to expected tabs`() {
+        // 回归：此前归属表漏配，导致这两页被误判为播放页（迷你条消失/高亮错误）
+        assertEquals(AppRoutes.PLAYLIST, RouteAffinity.owningTopLevelRoute(AppRoutes.STORAGE_STATS))
+        assertEquals(AppRoutes.USER, RouteAffinity.owningTopLevelRoute(AppRoutes.DUPLICATE_DETAIL))
+    }
+
+    @Test
     fun `everything else falls back to the player tab`() {
         // 改造前 fromRoute 的 else 分支 -> HOME（全屏歌词页也走这里）
         listOf(AppRoutes.HOME, AppRoutes.LYRICS, "unknown-route", null).forEach { route ->

@@ -42,19 +42,12 @@ import cn.com.dcsgo.mihx.ui.components.ToastHostState
  * 实现：调用方管 `showLyrics` 状态，本组件按它切换 content 渲染；
  * 返回键由 ModalBottomSheet 自己吃掉 → onDismissRequest → 上层「先关歌词→再关抽屉」。
  *
- * ## 2026-10-24：抽屉的开合由**返回栈**决定（不再由调用方开关）
+ * ## 2026-10-24 起：抽屉为**浮层**，不进入导航栈（当前实现）
  *
- * 抽屉现在登记为一条真实导航 route（`AppRoutes.PLAYER_SHEET`），
- * 调用方只需把 `isShown` 接成「栈顶是不是这条 route」即可：
- *
- *  - 拉起抽屉 = `navigate(PLAYER_SHEET)`；关抽屉 = `popBackStack()`；
- *  - 抽屉里点歌手/专辑 = `navigate(详情页)` → 栈顶换人 → 抽屉自动收起；
- *  - 详情页按返回 → 栈顶回到抽屉 → 抽屉自动复原（**这正是本次要修的行为**）。
- *
- * 因此 `onDismiss` 里的"关抽屉"动作必须走**返回栈**（弹掉那一层），
- * 而不是置一个本地开关——否则抽屉层会留在栈里，返回时行为又对不上了。
- * 另外 `onDismiss` 可能因"被导航卸载"而触发（此时栈顶已不是抽屉），
- * 调用方需自行判断栈顶再决定是否弹（见 `AppRoot` 里的接线）。
+ * 抽屉已改为「浮层 + 本地状态」：`AppRoot` 用 `showPlayerSheet` 控制开合，
+ * `onDismiss` 只是把该状态置 false（`AppRoutes` 已无 `PLAYER_SHEET` 路由）。
+ * 抽屉内点歌手/专辑/歌词是切换 `sheetContent`，也不碰主导航栈。
+ * （历史上的「返回栈方案」已废弃，勿再按栈 pop 的旧注释修改。）
  *
  * ## ⚠️ 已核实的坑
  *

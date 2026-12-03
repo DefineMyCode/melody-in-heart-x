@@ -359,7 +359,7 @@ object LrcParser {
         var offsetMs = 0L
 
         val lrcLines = content.split("\n")
-        val timeRegex = Regex("""\[(\d{2}):(\d{2})(?:\.(\d{1,3}))?]""")
+        val timeRegex = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
 
         for (line in lrcLines) {
             val trimmedLine = line.trim()

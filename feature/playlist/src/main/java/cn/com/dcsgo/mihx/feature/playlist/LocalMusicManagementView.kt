@@ -141,6 +141,8 @@ fun LocalMusicManagementView(
 
     val infoSong = songForInfo
     LaunchedEffect(infoSong) {
+        // 切换歌曲时先清空，避免用新歌标题配旧元数据
+        songInfo = null
         val uri = infoSong?.uri
         if (uri != null) {
             songInfo = loadSongInfoSafely(loadSongInfo, infoSong)

@@ -75,7 +75,7 @@ class PlayerRandomQueueFacade(
         }
     },
 ) {
-    private val recentPlayedSongIds = mutableSetOf<Int>()
+    private val recentPlayedSongIds: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** 当前是否处于探索播放模式（设置里选了「探索模式」） */
     internal suspend fun exploreActive(): Boolean = exploreModeEnabled()

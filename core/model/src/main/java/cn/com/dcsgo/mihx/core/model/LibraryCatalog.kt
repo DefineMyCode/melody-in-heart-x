@@ -12,7 +12,7 @@ object LibraryCatalog {
     fun deriveArtists(songs: List<Song>): List<ArtistEntry> {
         val byArtist = mutableMapOf<String, MutableList<Song>>()
         songs.forEach { song ->
-            song.parsedArtists.forEach { artistName ->
+            song.parsedArtists.distinct().forEach { artistName ->
                 byArtist.getOrPut(artistName) { mutableListOf() }.add(song)
             }
         }

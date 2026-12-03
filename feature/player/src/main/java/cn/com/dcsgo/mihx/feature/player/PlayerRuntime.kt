@@ -858,6 +858,8 @@ internal class PlayerRuntime(
                 _duplicateGroups.value = groups
                 _hasScannedDuplicates.value = true
                 AppLog.info(TAG, "scanDuplicateSongs: found ${groups.size} duplicate groups")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "scanDuplicateSongs failed", e)
             } finally {
@@ -880,6 +882,8 @@ internal class PlayerRuntime(
                 _hasScannedDuplicates.value = false
                 // 清空扫描结果与校验徽标
                 _validationResult.value = null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "deduplicateAll failed", e)
             }
@@ -1018,6 +1022,8 @@ internal class PlayerRuntime(
                     "explore preference snapshot: like=[${likeWords.joinToString(",")}] " +
                         "dislike=[${dislikeWords.joinToString(",")}] neutral=[${neutralWords.joinToString(",")}]"
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "explore learn failed: ${e.message}", e)
             }
@@ -1086,6 +1092,8 @@ internal class PlayerRuntime(
             }
             try {
                 libraryFacade.loadInitialData(triggerRestore)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "loadInitialData failed, still attempting restore", e)
                 _uiState.update { it.copy(isLoading = false) }

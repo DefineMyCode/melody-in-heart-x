@@ -65,8 +65,9 @@ object RepositoryModule {
     @Singleton
     fun provideSongEmotionRepository(
         melodyDao: MelodyDao,
+        database: cn.com.dcsgo.mihx.data.local.MelodyDatabase,
     ): cn.com.dcsgo.mihx.domain.repository.SongEmotionRepository =
-        cn.com.dcsgo.mihx.data.repository.SongEmotionsRepository(melodyDao)
+        cn.com.dcsgo.mihx.data.repository.SongEmotionsRepository(melodyDao, database)
 
     @Provides
     @Singleton

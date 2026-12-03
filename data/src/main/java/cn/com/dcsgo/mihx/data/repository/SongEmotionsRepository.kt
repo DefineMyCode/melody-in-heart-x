@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import androidx.room.withTransaction
 import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 
@@ -26,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class SongEmotionsRepository(
     private val melodyDao: MelodyDao,
+    private val database: cn.com.dcsgo.mihx.data.local.MelodyDatabase? = null,
 ) : SongEmotionRepository {
 
     /**
@@ -199,14 +201,30 @@ userTags = parseTags(userTags),
         //
         // 现在两条路径各自原子：UPDATE 命中已有行（只动 user 字段，绝不碰模型列）；
         // 没命中则 INSERT OR IGNORE 补一条 user-only 行（行已存在时什么都不做）。
-        val updated = melodyDao.updateSongEmotionCorrection(songId, tagsText, edited)
-        if (updated == 0) {
-            melodyDao.insertUserOnlyCorrectionIfAbsent(
-                songId = songId,
-                tags = tagsText,
-                edited = edited,
-                now = System.currentTimeMillis(),
-            )
+        val db = database
+        if (db != null) {
+            // UPDATE 未命中再 INSERT 两条语句放同一事务，避免并发下“UPDATE 落空但 INSERT 也失败 / 被穿插”导致校准丢失。
+            db.withTransaction {
+                val updated = melodyDao.updateSongEmotionCorrection(songId, tagsText, edited)
+                if (updated == 0) {
+                    melodyDao.insertUserOnlyCorrectionIfAbsent(
+                        songId = songId,
+                        tags = tagsText,
+                        edited = edited,
+                        now = System.currentTimeMillis(),
+                    )
+                }
+            }
+        } else {
+            val updated = melodyDao.updateSongEmotionCorrection(songId, tagsText, edited)
+            if (updated == 0) {
+                melodyDao.insertUserOnlyCorrectionIfAbsent(
+                    songId = songId,
+                    tags = tagsText,
+                    edited = edited,
+                    now = System.currentTimeMillis(),
+                )
+            }
         }
     }
 

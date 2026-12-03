@@ -128,17 +128,19 @@ class MusicRepository(
     /** 启动时恢复歌单和歌曲（先跑一次旧 JSON 只读迁移，再从 Room 读取）。
      *  仅供 [loadSongs] 内部调用（受 loadMutex 串行保护）；外部一律走 [loadSongs]，避免绕过互斥锁。 */
     private suspend fun loadPersistedSongs() {
-        withContext(Dispatchers.IO) {
+        val success = withContext(Dispatchers.IO) {
             try {
                 legacyJsonMigration?.migrateIfNeeded()
                 melodyDao?.let { restoreFromRoom(it) }
+                true
             } catch (e: Exception) {
                 AppLog.error(TAG, "loadPersistedSongs: failed: ${e.message}", e)
+                false
             }
         }
-        // 标志在恢复完成后才置位——旧实现先置位再恢复，并发 loadSongs（情绪 VM/Worker 与播放器
-        // 启动同时触发）会在恢复进行中短路返回空曲库，导致播放状态 restore 拿到 0 首（队列丢失）。
-        libraryLoaded = true
+        // 只有恢复成功才置位；失败保持 false，下一次 loadSongs 会重试，
+        // 避免一次性异常后 libraryLoaded 永久 true、曲库永远为空且不再重试。
+        if (success) libraryLoaded = true
     }
 
     /**

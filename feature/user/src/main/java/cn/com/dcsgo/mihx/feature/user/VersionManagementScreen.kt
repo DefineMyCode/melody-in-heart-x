@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
  * - 使用 `remember(songs)` 在数据变化时才重新计算分组，避免每次重组都做 O(n) 排序
  * - LazyColumn + `itemsIndexed` 只渲染可见 item，千级以上分组也流畅
  * - 展开状态由各 VersionGroupRow 内部管理，外部只传 forceExpanded 用于快速定位
- * - 搜索使用 `derivedStateOf` 延迟计算，防止输入时频繁重建列表
+ * - 搜索在组合期直接过滤（列表规模可控），不使用额外的状态层缓存，避免多余的重组/记忆化失效
  *
  * @param songs             当前所有本地歌曲列表（来自 ViewModel uiState）
  * @param currentSong       当前正在播放的歌曲

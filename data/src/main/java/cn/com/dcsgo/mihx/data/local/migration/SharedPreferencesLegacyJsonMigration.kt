@@ -30,6 +30,9 @@ class SharedPreferencesLegacyJsonMigration(
         } else {
             runMigration()
         }
+        // 事务提交成功后再清理旧 SharedPreferences：若放进事务内，回滚时旧数据已被删会导致迁移丢失。
+        deleteSharedPreferences(PLAY_STATS_PREFS_NAME)
+        deleteSharedPreferences(QUICK_SKIP_PREFS_NAME)
     }
 
     private suspend fun runMigration() {
@@ -71,10 +74,6 @@ class SharedPreferencesLegacyJsonMigration(
         }
         dao.upsertMigrationState(MigrationStateEntity(LEGACY_MIGRATION_NAME, now))
 
-        // m-10（评审）：迁移成功后清理不再使用的旧 SharedPreferences，
-        // 避免残留文件长期占用存储、误导后续调试
-        deleteSharedPreferences(PLAY_STATS_PREFS_NAME)
-        deleteSharedPreferences(QUICK_SKIP_PREFS_NAME)
     }
 
     private companion object {

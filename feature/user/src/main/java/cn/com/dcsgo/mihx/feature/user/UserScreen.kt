@@ -87,7 +87,7 @@ fun UserScreen(
         ) {
             // L2：按描述给的顺序渲染；未知 key 由 UserSections.parse 过滤，
             // 因此这里不用再做防御——但为稳妥仍用 when-else 忽略未知项。
-            sectionOrder.forEach { key ->
+            sectionOrder.distinct().forEach { key ->
                 when (key) {
                     UserSections.USER_INFO -> item(key = "user_info", contentType = "header") {
                         UserInfoSection(

@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -452,10 +453,13 @@ fun AppNavHost(
             val enhanceMode by moodTimeSlotViewModel.randomEnhanceMode.collectAsStateWithLifecycle()
             // 入口卡"生效中"态的当前时刻：分钟级刷新即可（不必每秒）
             var moodNowMinute by remember { mutableStateOf(currentMinuteOfDay()) }
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             LaunchedEffect(Unit) {
-                while (true) {
-                    moodNowMinute = currentMinuteOfDay()
-                    kotlinx.coroutines.delay(30_000L)
+                lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    while (true) {
+                        moodNowMinute = currentMinuteOfDay()
+                        kotlinx.coroutines.delay(30_000L)
+                    }
                 }
             }
             UserRoute(
@@ -546,10 +550,13 @@ fun AppNavHost(
             var editingSlotId by rememberSaveable { mutableStateOf<Long?>(null) }
             var showAddDialog by rememberSaveable { mutableStateOf(false) }
             var moodNowMinute by remember { mutableStateOf(currentMinuteOfDay()) }
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             LaunchedEffect(Unit) {
-                while (true) {
-                    moodNowMinute = currentMinuteOfDay()
-                    kotlinx.coroutines.delay(30_000L)
+                lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    while (true) {
+                        moodNowMinute = currentMinuteOfDay()
+                        kotlinx.coroutines.delay(30_000L)
+                    }
                 }
             }
             MoodTimeSlotRoute(

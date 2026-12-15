@@ -30,6 +30,15 @@ android {
         unitTests {
             // m-4：迁移回归用 Robolectric 跑（MigrationTestHelper 需要资源/上下文）
             isIncludeAndroidResources = true
+            // CI 出口 IP 访问 Maven Central 常见 429 / IOException，Robolectric 的 android-all
+            // 由它自己在测试 JVM 里下载；改走阿里云 public 镜像（Maven Central 代理）。
+            all {
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven.aliyun.com/repository/public",
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "aliyun")
+            }
         }
     }
 }

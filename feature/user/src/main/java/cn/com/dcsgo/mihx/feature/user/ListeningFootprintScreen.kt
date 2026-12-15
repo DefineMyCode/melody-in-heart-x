@@ -71,6 +71,7 @@ fun ListeningFootprintScreen(
     footprint: ListeningFootprint?,
     isLoading: Boolean,
     currentYear: Int,
+    dailyListeningGoalMinutes: Int,
     onBack: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -105,6 +106,8 @@ fun ListeningFootprintScreen(
         val currentMonth = today.monthValue
         var monthIndex by rememberSaveable(currentYear, currentMonth) { mutableIntStateOf(currentMonth) }
         val sortedYearStats = remember(footprint.yearStats) { footprint.yearStats.sortedByDescending { it.year } }
+        // 热力图分档基准：每日听歌目标；0（无目标）或低于 60 分钟统一按 60 分钟。
+        val monthGoalMinutes = dailyListeningGoalMinutes.coerceAtLeast(60)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -136,6 +139,7 @@ fun ListeningFootprintScreen(
                         dailyMap = dailyMap,
                         today = today,
                         maxMonth = currentMonth,
+                        goalMinutes = monthGoalMinutes,
                         onPrev = { if (monthIndex > 1) monthIndex-- },
                         onNext = { if (monthIndex < currentMonth) monthIndex++ },
                     )
@@ -363,6 +367,7 @@ private fun MonthSection(
     dailyMap: Map<LocalDate, Long>,
     today: LocalDate,
     maxMonth: Int,
+    goalMinutes: Int,
     onPrev: () -> Unit,
     onNext: () -> Unit,
 ) {
@@ -410,7 +415,15 @@ private fun MonthSection(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        MonthHeatmap(year = year, month = month, dailyMap = dailyMap, today = today)
+        MonthHeatmap(
+            year = year,
+            month = month,
+            dailyMap = dailyMap,
+            today = today,
+            goalMs = goalMinutes * 60_000L,
+        )
+
+        MonthHeatLegend(goalMinutes = goalMinutes)
     }
 }
 
@@ -420,13 +433,11 @@ private fun MonthHeatmap(
     month: Int,
     dailyMap: Map<LocalDate, Long>,
     today: LocalDate,
+    goalMs: Long,
 ) {
     val firstDay = LocalDate.of(year, month, 1)
     val daysInMonth = firstDay.lengthOfMonth()
     val leadingBlanks = firstDay.dayOfWeek.value - 1
-    val maxMs = (1..daysInMonth)
-        .maxOf { dailyMap[LocalDate.of(year, month, it)] ?: 0L }
-        .coerceAtLeast(1L)
     val totalCells = leadingBlanks + daysInMonth
     val rows = (totalCells + 6) / 7
 
@@ -451,8 +462,8 @@ private fun MonthHeatmap(
                     if (dayNumber in 1..daysInMonth) {
                         val date = LocalDate.of(year, month, dayNumber)
                         val ms = dailyMap[date] ?: 0L
-                        val background = heatColor(ms, maxMs)
-                        val strong = ms > 0 && ms >= maxMs * 0.62f
+                        val background = heatColor(ms, goalMs)
+                        val strong = ms > 0 && ms >= goalMs * 0.62f
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -489,16 +500,64 @@ private fun MonthHeatmap(
 }
 
 @Composable
-private fun heatColor(durationMs: Long, maxMs: Long): Color {
+private fun heatColor(durationMs: Long, goalMs: Long): Color {
     val primary = MaterialTheme.colorScheme.primary
     val variant = MaterialTheme.colorScheme.surfaceVariant
     return when {
         durationMs <= 0L -> variant
-        durationMs <= maxMs * 0.25f -> primary.copy(alpha = 0.18f)
-        durationMs <= maxMs * 0.5f -> primary.copy(alpha = 0.38f)
-        durationMs <= maxMs * 0.75f -> primary.copy(alpha = 0.62f)
+        durationMs <= goalMs * 0.25f -> primary.copy(alpha = 0.18f)
+        durationMs <= goalMs * 0.5f -> primary.copy(alpha = 0.38f)
+        durationMs <= goalMs * 0.75f -> primary.copy(alpha = 0.62f)
         else -> primary.copy(alpha = 0.88f)
     }
+}
+
+/**
+ * 月热力图的染色图例与分档说明。
+ *
+ * 有听歌记录的日期按「当日时长 ÷ 每日目标」的相对比例分 4 档（浅→深），
+ * 无记录为灰色；今天那一格额外描边高亮。目标低于 60 分钟或无目标时按 60 分钟。
+ */
+@Composable
+private fun MonthHeatLegend(goalMinutes: Int) {
+    val primary = MaterialTheme.colorScheme.primary
+    val steps = listOf(
+        MaterialTheme.colorScheme.surfaceVariant,
+        primary.copy(alpha = 0.18f),
+        primary.copy(alpha = 0.38f),
+        primary.copy(alpha = 0.62f),
+        primary.copy(alpha = 0.88f),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = "少",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        steps.forEach { color ->
+            Box(
+                modifier = Modifier
+                    .size(13.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(color),
+            )
+        }
+        Text(
+            text = "多",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Text(
+        text = "每格按当日听歌时长相对设置的每日听歌时长目标与60分钟取较大值（当前${goalMinutes} 分钟）分 4 档染色（浅→深），今天描边高亮。",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp),
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────

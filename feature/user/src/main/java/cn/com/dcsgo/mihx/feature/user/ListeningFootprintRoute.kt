@@ -16,6 +16,8 @@ data class ListeningFootprintRouteState(
     val footprint: ListeningFootprint? = null,
     val isLoading: Boolean = true,
     val currentYear: Int = 0,
+    /** 每日听歌时长目标（分钟）；0 或低于 60 时按 60 分钟作为分档基准。 */
+    val dailyListeningGoalMinutes: Int = 120,
 )
 
 @Stable
@@ -32,6 +34,7 @@ fun ListeningFootprintRoute(
         footprint = state.footprint,
         isLoading = state.isLoading,
         currentYear = state.currentYear,
+        dailyListeningGoalMinutes = state.dailyListeningGoalMinutes,
         onBack = actions.onBack,
     )
 }

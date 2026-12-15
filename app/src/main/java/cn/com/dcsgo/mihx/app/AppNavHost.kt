@@ -732,6 +732,7 @@ fun AppNavHost(
                     footprint = footprint,
                     isLoading = footprint == null,
                     currentYear = java.time.LocalDate.now().year,
+                    dailyListeningGoalMinutes = uiState.dailyListeningGoalMinutes,
                 ),
                 actions = ListeningFootprintRouteActions(onBack = navController::navigateUp),
             )

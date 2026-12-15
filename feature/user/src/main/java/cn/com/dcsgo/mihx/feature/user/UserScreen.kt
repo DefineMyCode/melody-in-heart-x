@@ -265,8 +265,9 @@ internal fun MoodTimeSlotSection(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "随心播放增强",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(

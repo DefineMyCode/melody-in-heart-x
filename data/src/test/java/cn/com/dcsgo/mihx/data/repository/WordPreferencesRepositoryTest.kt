@@ -238,6 +238,24 @@ class WordPreferencesRepositoryTest {
         override suspend fun deletePlaybackEventsForSongs(songIds: List<Int>) = Unit
         override suspend fun deletePlaybackEventsBefore(beforeMs: Long): Int = 0
 
+        // 听歌足迹（测试 Fake 不建模新表）
+        override suspend fun effectivePlayCountBetween(startMs: Long, endMs: Long): Int = 0
+        override suspend fun listeningYearStats(): List<
+            cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity,
+        > = emptyList()
+        override suspend fun listeningYearStat(
+            year: Int,
+        ): cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity? = null
+        override suspend fun upsertListeningYearStat(
+            stat: cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity,
+        ) = Unit
+        override suspend fun listeningLifetime(): cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity? =
+            null
+        override suspend fun upsertListeningLifetime(
+            lifetime: cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity,
+        ) = Unit
+        override suspend fun addListeningLifetime(delta: Long) = Unit
+
         override suspend fun emotionTableStat(): cn.com.dcsgo.mihx.domain.repository.EmotionTableStat =
             cn.com.dcsgo.mihx.domain.repository.EmotionTableStat(count = 0, maxAnalyzedAt = 0L)
 

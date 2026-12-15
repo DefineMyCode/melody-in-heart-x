@@ -14,6 +14,8 @@ import cn.com.dcsgo.mihx.domain.model.DuplicateSongGroup
 import cn.com.dcsgo.mihx.domain.model.FileCheckMode
 import cn.com.dcsgo.mihx.domain.model.LocalFileValidationResult
 import cn.com.dcsgo.mihx.domain.model.SongSortMode
+import cn.com.dcsgo.mihx.domain.repository.ListeningFootprint
+import cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository
 import cn.com.dcsgo.mihx.domain.repository.MediaStorageStatsRepository
 import cn.com.dcsgo.mihx.domain.repository.PlaybackStatsSnapshot
 import cn.com.dcsgo.mihx.domain.repository.SongEmotionRepository
@@ -41,6 +43,7 @@ class PlayerViewModel @Inject constructor(
     runtimeFactory: PlayerRuntimeFactory,
     private val mediaStorageStatsRepository: MediaStorageStatsRepository,
     private val songEmotionRepository: SongEmotionRepository,
+    private val listeningFootprintRepository: ListeningFootprintRepository,
 ) : ViewModel() {
 
     private val runtime = runtimeFactory.create(viewModelScope)
@@ -306,6 +309,15 @@ class PlayerViewModel @Inject constructor(
         statsSnapshotMutex.withLock {
             playStatsRepository.playbackStatsSnapshot().also { cachedStatsSnapshot = it }
         }
+
+    /**
+     * 加载听歌足迹（周 / 月 / 年）快照。
+     *
+     * 内部会先做「首次回填 + 到期年度结算补齐」，再返回展示数据；
+     * 周 / 月类目限定在本年，[java.time.LocalDate.now] 取当前年。
+     */
+    suspend fun loadListeningFootprint(): ListeningFootprint =
+        listeningFootprintRepository.loadFootprint(java.time.LocalDate.now().year)
 
     /**
      * 加载按播放次数降序排序的歌曲计数列表（songId, count）。

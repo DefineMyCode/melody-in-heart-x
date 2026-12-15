@@ -102,6 +102,7 @@ object RouteAffinity {
         AppRoutes.SKIN_SWITCHER,
         AppRoutes.SETTINGS,
         AppRoutes.PLAYBACK_STATS,
+        AppRoutes.LISTENING_FOOTPRINT,
         AppRoutes.FILE_CHECK,
         AppRoutes.RAW_PLAY_STATS,
         AppRoutes.EFFECTIVE_PLAY_STATS,

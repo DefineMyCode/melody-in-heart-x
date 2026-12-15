@@ -1,0 +1,596 @@
+package cn.com.dcsgo.mihx.feature.user
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import cn.com.dcsgo.mihx.core.common.time.formatHoursMinutes
+import cn.com.dcsgo.mihx.domain.repository.DayDuration
+import cn.com.dcsgo.mihx.domain.repository.ListeningFootprint
+import cn.com.dcsgo.mihx.domain.repository.YearListeningStat
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
+
+private val WEEK_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
+private val TAB_LABELS = listOf("周", "月", "年")
+
+/**
+ * 听歌足迹页。
+ *
+ * 结构（单个 LazyColumn，标题与总时长随滚动滚出，周/月/年 Tab 吸顶）：
+ * - 顶部：标题栏（返回 + 听歌足迹）+ 全局累计总时长；
+ * - 吸顶：周 / 月 / 年 切换；
+ * - 内容：周 → 本年第 N 周柱状图（左右切换）；月 → 本月日历热力图（左右切换）；年 → 年度卡片。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ListeningFootprintScreen(
+    footprint: ListeningFootprint?,
+    isLoading: Boolean,
+    currentYear: Int,
+    onBack: () -> Unit,
+) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
+        if (footprint == null) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator()
+                } else {
+                    Text(
+                        text = "暂无听歌数据",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            return@Scaffold
+        }
+
+        val today = remember { LocalDate.now() }
+        val dailyMap = remember(footprint.yearDaily) {
+            footprint.yearDaily.associate { it.day to it.durationMs }
+        }
+        val weekMondays = remember(currentYear, today) { mondaysOfYear(currentYear, today) }
+        var weekIndex by rememberSaveable(currentYear, weekMondays.size) {
+            mutableIntStateOf((weekMondays.size - 1).coerceAtLeast(0))
+        }
+        val currentMonth = today.monthValue
+        var monthIndex by rememberSaveable(currentYear, currentMonth) { mutableIntStateOf(currentMonth) }
+        val sortedYearStats = remember(footprint.yearStats) { footprint.yearStats.sortedByDescending { it.year } }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(bottom = 28.dp),
+        ) {
+            item(key = "header") {
+                FootprintHeader(lifetimeTotalMs = footprint.lifetimeTotalMs, onBack = onBack)
+            }
+            stickyHeader(key = "tabs") {
+                FootprintTabs(selected = tab, onSelect = { tab = it })
+            }
+            when (tab) {
+                0 -> item(key = "week") {
+                    WeekSection(
+                        monday = weekMondays.getOrNull(weekIndex),
+                        dailyMap = dailyMap,
+                        today = today,
+                        index = weekIndex,
+                        count = weekMondays.size,
+                        onPrev = { if (weekIndex > 0) weekIndex-- },
+                        onNext = { if (weekIndex < weekMondays.size - 1) weekIndex++ },
+                    )
+                }
+
+                1 -> item(key = "month") {
+                    MonthSection(
+                        year = currentYear,
+                        month = monthIndex,
+                        dailyMap = dailyMap,
+                        today = today,
+                        maxMonth = currentMonth,
+                        onPrev = { if (monthIndex > 1) monthIndex-- },
+                        onNext = { if (monthIndex < currentMonth) monthIndex++ },
+                    )
+                }
+
+                else -> {
+                    if (sortedYearStats.isEmpty()) {
+                        item(key = "year_empty") { EmptyHint("还没有年度数据") }
+                    } else {
+                        items(sortedYearStats, key = { "year_${it.year}" }) { stat ->
+                            YearCard(stat)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 头部（标题 + 总时长）
+// ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun FootprintHeader(lifetimeTotalMs: Long, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                text = "听歌足迹",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "总时长",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = formatHoursMinutes(lifetimeTotalMs),
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun FootprintTabs(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TAB_LABELS.forEachIndexed { index, label ->
+            val sel = index == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        if (sel) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (sel) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 周类目：柱状图（左右切换周）
+// ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun WeekSection(
+    monday: LocalDate?,
+    dailyMap: Map<LocalDate, Long>,
+    today: LocalDate,
+    index: Int,
+    count: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val days = remember(monday) {
+        monday?.let { start -> (0L..6L).map { start.plusDays(it) } }.orEmpty()
+    }
+    val durations = remember(days, dailyMap) { days.map { dailyMap[it] ?: 0L } }
+    val weekTotal = durations.sum()
+
+    FootprintCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onPrev, enabled = index > 0) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "上一周",
+                    tint = if (index > 0) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = if (monday == null) "—" else weekTitle(monday, today),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "合计 ${formatHoursMinutes(weekTotal)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onNext, enabled = index < count - 1) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "下一周",
+                    tint = if (index < count - 1) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (days.isEmpty()) {
+            EmptyHint("本周没有记录")
+        } else {
+            WeekBar(days = days, durations = durations, today = today)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "柱体数值单位：分钟 · 无听歌记录的日期留空",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeekBar(days: List<LocalDate>, durations: List<Long>, today: LocalDate) {
+    val maxMs = (durations.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Row(
+        modifier = Modifier.fillMaxWidth().height(150.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        days.forEachIndexed { i, day ->
+            val durationMs = durations[i]
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = (durationMs / 60_000).toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                val fraction = (durationMs.toFloat() / maxMs).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 5.dp)
+                        .height((104 * fraction).dp)
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp,
+                            ),
+                        )
+                        .background(
+                            if (day == today) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = WEEK_LABELS[i],
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (day == today) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 月类目：日历热力图（左右切换月）
+// ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun MonthSection(
+    year: Int,
+    month: Int,
+    dailyMap: Map<LocalDate, Long>,
+    today: LocalDate,
+    maxMonth: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val firstDay = LocalDate.of(year, month, 1)
+    val daysInMonth = firstDay.lengthOfMonth()
+    val monthTotal = remember(year, month, dailyMap) {
+        (1..daysInMonth).sumOf { dailyMap[LocalDate.of(year, month, it)] ?: 0L }
+    }
+
+    FootprintCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onPrev, enabled = month > 1) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "上一月",
+                    tint = if (month > 1) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "${year}年${month}月",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "合计 ${formatHoursMinutes(monthTotal)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onNext, enabled = month < maxMonth) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "下一月",
+                    tint = if (month < maxMonth) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        MonthHeatmap(year = year, month = month, dailyMap = dailyMap, today = today)
+    }
+}
+
+@Composable
+private fun MonthHeatmap(
+    year: Int,
+    month: Int,
+    dailyMap: Map<LocalDate, Long>,
+    today: LocalDate,
+) {
+    val firstDay = LocalDate.of(year, month, 1)
+    val daysInMonth = firstDay.lengthOfMonth()
+    val leadingBlanks = firstDay.dayOfWeek.value - 1
+    val maxMs = (1..daysInMonth)
+        .maxOf { dailyMap[LocalDate.of(year, month, it)] ?: 0L }
+        .coerceAtLeast(1L)
+    val totalCells = leadingBlanks + daysInMonth
+    val rows = (totalCells + 6) / 7
+
+    Row(modifier = Modifier.fillMaxWidth()) {
+        WEEK_LABELS.forEach { label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (r in 0 until rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (c in 0 until 7) {
+                    val cellIndex = r * 7 + c
+                    val dayNumber = cellIndex - leadingBlanks + 1
+                    if (dayNumber in 1..daysInMonth) {
+                        val date = LocalDate.of(year, month, dayNumber)
+                        val ms = dailyMap[date] ?: 0L
+                        val background = heatColor(ms, maxMs)
+                        val strong = ms > 0 && ms >= maxMs * 0.62f
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(background)
+                                .then(
+                                    if (date == today) {
+                                        Modifier.border(
+                                            width = 1.5.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(7.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = dayNumber.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (strong) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.weight(1f).aspectRatio(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun heatColor(durationMs: Long, maxMs: Long): Color {
+    val primary = MaterialTheme.colorScheme.primary
+    val variant = MaterialTheme.colorScheme.surfaceVariant
+    return when {
+        durationMs <= 0L -> variant
+        durationMs <= maxMs * 0.25f -> primary.copy(alpha = 0.18f)
+        durationMs <= maxMs * 0.5f -> primary.copy(alpha = 0.38f)
+        durationMs <= maxMs * 0.75f -> primary.copy(alpha = 0.62f)
+        else -> primary.copy(alpha = 0.88f)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 年类目：年度卡片
+// ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun YearCard(stat: YearListeningStat) {
+    FootprintCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${stat.year} 年",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = formatHoursMinutes(stat.totalDurationMs),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "有效播放 ${stat.effectivePlayCount} 次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (stat.frozen) "已归档" else "进行中",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (stat.frozen) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 通用
+// ─────────────────────────────────────────────────────────────────
+
+@Composable
+private fun FootprintCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) { content() }
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+        textAlign = TextAlign.Center,
+    )
+}
+
+/** 该年从年初所在周一 → 今天所在周一，逐周（周一为起点）。 */
+private fun mondaysOfYear(year: Int, today: LocalDate): List<LocalDate> {
+    val lastMonday = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    var cursor = LocalDate.of(year, 1, 1).with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    val result = mutableListOf<LocalDate>()
+    while (!cursor.isAfter(lastMonday)) {
+        result.add(cursor)
+        cursor = cursor.plusWeeks(1)
+    }
+    return result
+}
+
+private fun weekTitle(monday: LocalDate, today: LocalDate): String {
+    val sunday = monday.plusDays(6)
+    val containsToday = !today.isBefore(monday) && !today.isAfter(sunday)
+    val range = "${monday.monthValue}月${monday.dayOfMonth}日 - ${sunday.monthValue}月${sunday.dayOfMonth}日"
+    return if (containsToday) "本周 · $range" else range
+}

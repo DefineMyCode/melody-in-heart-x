@@ -5,6 +5,8 @@ import androidx.room.RoomDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.AlbumEntity
 import cn.com.dcsgo.mihx.data.local.entity.ArtistEntity
+import cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity
+import cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity
 import cn.com.dcsgo.mihx.data.local.entity.MigrationStateEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlayStatsEntity
@@ -34,8 +36,10 @@ import cn.com.dcsgo.mihx.data.local.entity.WordPreferenceEntity
         SongArtistCrossRef::class,
         SongEmotionEntity::class,
         WordPreferenceEntity::class,
+        ListeningYearStatEntity::class,
+        ListeningLifetimeEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class MelodyDatabase : RoomDatabase() {

@@ -97,6 +97,7 @@ class AppShellEquivalenceTest {
             AppRoutes.SONG_TOP_LIST_FULL,
             AppRoutes.EMOTION_ANALYSIS,
             AppRoutes.MOOD_TIME_SLOT,
+            AppRoutes.LISTENING_FOOTPRINT,
         ).forEach { route ->
             assertEquals("$route 应归属「我的」", AppRoutes.USER, RouteAffinity.owningTopLevelRoute(route))
         }

@@ -16,6 +16,7 @@ object AppRoutes {
     const val VERSION_GROUP_ID = "groupId"
     const val VERSION_COMPARISON = "version-comparison/{$VERSION_GROUP_ID}"
     const val PLAYBACK_STATS = "playback-stats"
+    const val LISTENING_FOOTPRINT = "listening-footprint"
     const val FILE_CHECK = "file-check"
     const val DUPLICATE_DETAIL = "duplicate-detail"
     const val SONG_TOP_LIST = "song-top-list"

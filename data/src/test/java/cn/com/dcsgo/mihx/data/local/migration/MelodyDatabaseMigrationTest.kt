@@ -473,6 +473,36 @@ class MelodyDatabaseMigrationTest {
         db.close()
     }
 
+    /**
+     * 2026-12：v20 → v21 新增听歌足迹两张表（年统计 + 全局累计），均为空表。
+     *
+     * 表结构（列/主键）由 runMigrationsAndValidate 对照 21.json 校验；
+     * 这里再验证两张表可正常读写。
+     */
+    @Test
+    fun migration20To21CreatesListeningFootprintTables() {
+        val name = dbName("20-21")
+        helper.createDatabase(name, 20).close()
+
+        val db = helper.runMigrationsAndValidate(name, 21, true, MelodyMigrations.MIGRATION_20_21)
+
+        db.execSQL(
+            "INSERT INTO listening_year_stats (year, totalDurationMs, effectivePlayCount, frozenAtMs) " +
+                "VALUES (2026, 3600000, 12, NULL)"
+        )
+        db.query("SELECT totalDurationMs, effectivePlayCount FROM listening_year_stats WHERE year = 2026").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(3_600_000L, cursor.getLong(0))
+            assertEquals(12, cursor.getInt(1))
+        }
+        db.execSQL("INSERT INTO listening_lifetime (id, totalDurationMs) VALUES (1, 7200000)")
+        db.query("SELECT totalDurationMs FROM listening_lifetime WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(7_200_000L, cursor.getLong(0))
+        }
+        db.close()
+    }
+
     /** 表上是否存在指定索引。 */
     private fun indexExists(
         db: androidx.sqlite.db.SupportSQLiteDatabase,

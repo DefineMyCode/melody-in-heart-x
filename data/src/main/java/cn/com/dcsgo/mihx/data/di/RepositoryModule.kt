@@ -57,6 +57,13 @@ object RepositoryModule {
 
     @Provides
     @Singleton
+    fun provideListeningFootprintRepository(
+        melodyDao: MelodyDao,
+    ): cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository =
+        cn.com.dcsgo.mihx.data.repository.ListeningFootprintRepository(melodyDao)
+
+    @Provides
+    @Singleton
     fun provideQuickSkipSongsRepository(
         melodyDao: MelodyDao,
     ): QuickSkipSongsRepository = QuickSkipSongsRepository(melodyDao)

@@ -11,6 +11,8 @@ import cn.com.dcsgo.mihx.domain.repository.EmotionTableStat
 import kotlinx.coroutines.flow.Flow
 import cn.com.dcsgo.mihx.data.local.entity.AlbumEntity
 import cn.com.dcsgo.mihx.data.local.entity.ArtistEntity
+import cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity
+import cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity
 import cn.com.dcsgo.mihx.data.local.entity.MigrationStateEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlayStatsEntity
@@ -158,6 +160,37 @@ interface MelodyDao {
         """,
     )
     suspend fun playCountsBetween(startMs: Long, endMs: Long): List<SongPlayCountRow>
+
+    // ── 听歌足迹：区间有效播放计数 + 年表 / 全局累计读写 ──
+
+    /** 指定区间内有效播放（isEffectivePlay = 1）总次数 */
+    @Query(
+        "SELECT COUNT(*) FROM playback_events " +
+            "WHERE isEffectivePlay = 1 AND startedAtMs >= :startMs AND startedAtMs < :endMs",
+    )
+    suspend fun effectivePlayCountBetween(startMs: Long, endMs: Long): Int
+
+    @Query("SELECT * FROM listening_year_stats ORDER BY year")
+    suspend fun listeningYearStats(): List<ListeningYearStatEntity>
+
+    @Query("SELECT * FROM listening_year_stats WHERE year = :year")
+    suspend fun listeningYearStat(year: Int): ListeningYearStatEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertListeningYearStat(stat: ListeningYearStatEntity)
+
+    @Query("SELECT * FROM listening_lifetime WHERE id = 1")
+    suspend fun listeningLifetime(): ListeningLifetimeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertListeningLifetime(lifetime: ListeningLifetimeEntity)
+
+    /** 原子增量累加全局累计总时长（不存在则从 delta 建行）。 */
+    @Query(
+        "INSERT INTO listening_lifetime(id, totalDurationMs) VALUES(1, :delta) " +
+            "ON CONFLICT(id) DO UPDATE SET totalDurationMs = totalDurationMs + :delta",
+    )
+    suspend fun addListeningLifetime(delta: Long)
 
     @Query("SELECT * FROM quick_skip_songs ORDER BY songId")
     suspend fun quickSkipSongs(): List<QuickSkipSongEntity>

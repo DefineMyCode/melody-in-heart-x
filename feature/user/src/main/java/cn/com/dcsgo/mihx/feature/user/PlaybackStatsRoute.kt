@@ -23,6 +23,7 @@ data class PlaybackStatsRouteActions(
     val onOpenEffectivePlayCounts: () -> Unit,
     val onOpenWeeklyTop: () -> Unit,
     val onOpenMonthlyTop: () -> Unit,
+    val onOpenListeningFootprint: () -> Unit,
 )
 
 @Composable
@@ -42,5 +43,6 @@ fun PlaybackStatsRoute(
         onOpenEffectivePlayCounts = actions.onOpenEffectivePlayCounts,
         onOpenWeeklyTop = actions.onOpenWeeklyTop,
         onOpenMonthlyTop = actions.onOpenMonthlyTop,
+        onOpenListeningFootprint = actions.onOpenListeningFootprint,
     )
 }

@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -58,6 +59,7 @@ fun PlaybackStatsScreen(
     onOpenEffectivePlayCounts: () -> Unit,
     onOpenWeeklyTop: () -> Unit,
     onOpenMonthlyTop: () -> Unit,
+    onOpenListeningFootprint: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -69,6 +71,11 @@ fun PlaybackStatsScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "返回",
                         )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onOpenListeningFootprint) {
+                        Text(text = "听歌足迹", style = MaterialTheme.typography.labelLarge)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

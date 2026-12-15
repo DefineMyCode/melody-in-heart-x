@@ -40,6 +40,7 @@ import cn.com.dcsgo.mihx.core.model.SongInfo
 import cn.com.dcsgo.mihx.core.model.ThemeMode
 import cn.com.dcsgo.mihx.core.model.ThemeVariant
 import cn.com.dcsgo.mihx.core.model.ScreenOrientationMode
+import cn.com.dcsgo.mihx.domain.repository.ListeningFootprint
 import cn.com.dcsgo.mihx.domain.repository.PlaybackStatsSnapshot
 import cn.com.dcsgo.mihx.feature.home.HomeRoute
 import cn.com.dcsgo.mihx.feature.home.HomeRouteActions
@@ -69,6 +70,9 @@ import cn.com.dcsgo.mihx.feature.settings.SettingsRouteState
 import cn.com.dcsgo.mihx.feature.user.FileCheckRoute
 import cn.com.dcsgo.mihx.feature.user.FileCheckRouteActions
 import cn.com.dcsgo.mihx.feature.user.FileCheckRouteState
+import cn.com.dcsgo.mihx.feature.user.ListeningFootprintRoute
+import cn.com.dcsgo.mihx.feature.user.ListeningFootprintRouteActions
+import cn.com.dcsgo.mihx.feature.user.ListeningFootprintRouteState
 import cn.com.dcsgo.mihx.feature.user.DuplicateDetailScreen
 import cn.com.dcsgo.mihx.feature.user.EmotionAnalysisActions
 import cn.com.dcsgo.mihx.feature.user.EmotionAnalysisRoute
@@ -710,6 +714,24 @@ fun AppNavHost(
             PlaybackStatsRoute(
                 state = playbackStatsRouteState(uiState, playerViewModel, snapshot, librarySongs),
                 actions = playbackStatsRouteActions(navController, playerViewModel, playlistResumeViewModel),
+            )
+        }
+
+        composable(AppRoutes.LISTENING_FOOTPRINT) {
+            val footprint by produceState<ListeningFootprint?>(initialValue = null) {
+                runCatching { playerViewModel.loadListeningFootprint() }
+                    .onSuccess { value = it }
+                    .onFailure {
+                        AppLog.error("AppNavHost", "loadListeningFootprint failed: ${it.message}", it)
+                    }
+            }
+            ListeningFootprintRoute(
+                state = ListeningFootprintRouteState(
+                    footprint = footprint,
+                    isLoading = footprint == null,
+                    currentYear = java.time.LocalDate.now().year,
+                ),
+                actions = ListeningFootprintRouteActions(onBack = navController::navigateUp),
             )
         }
 

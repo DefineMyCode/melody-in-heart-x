@@ -130,6 +130,7 @@ internal fun playbackStatsRouteActions(
     onOpenEffectivePlayCounts = { navController.navigate(AppRoutes.EFFECTIVE_PLAY_STATS) },
     onOpenWeeklyTop = { navController.navigate(AppRoutes.songTopList("week")) },
     onOpenMonthlyTop = { navController.navigate(AppRoutes.songTopList("month")) },
+    onOpenListeningFootprint = { navController.navigate(AppRoutes.LISTENING_FOOTPRINT) },
 )
 
 internal fun songTopListRouteActions(

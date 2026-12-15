@@ -319,11 +319,39 @@ object MelodyMigrations {
         }
     }
 
+    /**
+     * v20 → v21：听歌足迹。
+     *
+     * - `listening_year_stats`：年度统计（每年一行），支撑跨多年年度卡片；
+     * - `listening_lifetime`：全局累计总时长单行单调计数器。
+     *
+     * 两张表均为新建空表；首次进页面时由仓库用近 12 个月的
+     * `playback_events` 回填，无需迁移期搬数据。
+     */
+    val MIGRATION_20_21 = object : Migration(20, 21) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `listening_year_stats` (" +
+                    "`year` INTEGER NOT NULL, " +
+                    "`totalDurationMs` INTEGER NOT NULL, " +
+                    "`effectivePlayCount` INTEGER NOT NULL, " +
+                    "`frozenAtMs` INTEGER, " +
+                    "PRIMARY KEY(`year`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `listening_lifetime` (" +
+                    "`id` INTEGER NOT NULL, " +
+                    "`totalDurationMs` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+        }
+    }
+
     /** 声明于末尾：object 属性按声明顺序初始化，需引用上方全部迁移 */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
         MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
         MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16,
-        MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
+        MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21,
     )
 }

@@ -132,6 +132,12 @@ class PlayStatsRepository(
                     isEffectivePlay = isEffectivePlay,
                 ),
             )
+            // 听歌足迹全局累计：仅在已初始化（存在 lifetime 行）时增量累加。
+            // 未初始化时由 ListeningFootprintRepository 首次用全量 events 求和，
+            // 若这里也累加会导致重复计数。
+            if (melodyDao.listeningLifetime() != null) {
+                melodyDao.addListeningLifetime(durationMs.coerceAtLeast(0L))
+            }
         }
     }
 

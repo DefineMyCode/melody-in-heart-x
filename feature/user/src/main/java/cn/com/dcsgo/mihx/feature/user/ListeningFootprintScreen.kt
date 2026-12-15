@@ -191,12 +191,14 @@ private fun FootprintHeader(lifetimeTotalMs: Long, onBack: () -> Unit) {
             text = "总时长",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp),
         )
         Text(
             text = formatHoursMinutes(lifetimeTotalMs),
-            style = MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 12.dp),
         )
     }
 }

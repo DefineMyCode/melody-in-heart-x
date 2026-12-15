@@ -703,6 +703,8 @@ fun AppNavHost(
 
         composable(AppRoutes.PLAYBACK_STATS) {
             val snapshot by produceState(PlaybackStatsSnapshot.EMPTY) {
+                // 打开播放统计页也顺手做一次听歌足迹到期结算补齐（不依赖打开听歌足迹页）
+                runCatching { playerViewModel.ensureFootprintSettled() }
                 playerViewModel.peekCachedStatsSnapshot()?.let { value = it }
                 runCatching { playerViewModel.refreshPlaybackStatsSnapshot() }
                     .onSuccess { value = it }

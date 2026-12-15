@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -101,5 +102,39 @@ class ListeningFootprintRepositoryTest {
         assertTrue("已过结算点应冻结", y2026.frozen)
 
         assertEquals("lifetime 覆盖全部明细（含 12/25）", 7_000_000L, footprint.lifetimeTotalMs)
+    }
+
+    @Test
+    fun ensureUpToDateSettlesWithoutFullLoad() = runBlocking {
+        insertEvent(at(2026, 6, 1, 12), 1_000_000)
+        val fixedNow = at(2026, 12, 15, 10)
+        val repo = ListeningFootprintRepository(dao) { fixedNow }
+
+        repo.ensureUpToDate()
+
+        val y2026 = dao.listeningYearStat(2026)
+        assertNotNull(y2026)
+        assertEquals(1_000_000L, y2026!!.totalDurationMs)
+        assertFalse(y2026.frozenAtMs != null)
+    }
+
+    @Test
+    fun recordPlaybackSessionTriggersSettlement() = runBlocking {
+        // 结算时刻在 2027 年初：此时 2026 已过 12/20，播放结算应自动把 2026 冻结入年表。
+        val fixedNow = at(2027, 1, 10, 10)
+        val repo = ListeningFootprintRepository(dao) { fixedNow }
+        val playStats = PlayStatsRepository(dao, repo)
+
+        playStats.recordPlaybackSession(
+            songId = 1,
+            startedAtMs = at(2026, 12, 19, 22),
+            durationMs = 2_000_000,
+            isEffectivePlay = true,
+        )
+
+        val y2026 = dao.listeningYearStat(2026)
+        assertNotNull("播放结算应触发 2026 年度结算写入", y2026)
+        assertTrue("应已冻结", y2026!!.frozenAtMs != null)
+        assertEquals(2_000_000L, y2026.totalDurationMs)
     }
 }

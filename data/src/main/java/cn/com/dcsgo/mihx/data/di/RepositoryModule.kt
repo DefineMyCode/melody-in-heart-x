@@ -53,7 +53,8 @@ object RepositoryModule {
     @Singleton
     fun providePlayStatsRepository(
         melodyDao: MelodyDao,
-    ): PlayStatsRepository = PlayStatsRepository(melodyDao)
+        listeningFootprintRepository: cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository,
+    ): PlayStatsRepository = PlayStatsRepository(melodyDao, listeningFootprintRepository)
 
     @Provides
     @Singleton

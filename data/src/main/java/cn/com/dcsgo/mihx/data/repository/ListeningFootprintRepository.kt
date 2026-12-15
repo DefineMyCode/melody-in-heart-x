@@ -64,6 +64,12 @@ class ListeningFootprintRepository(
         )
     }
 
+    override suspend fun ensureUpToDate() {
+        withContext(Dispatchers.IO) {
+            ensureInitializedAndSettle(nowProvider(), ZoneId.systemDefault())
+        }
+    }
+
     /** 首次回填 + 到期年度结算补齐。 */
     private suspend fun ensureInitializedAndSettle(now: Long, zone: ZoneId) {
         val currentYear = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().year

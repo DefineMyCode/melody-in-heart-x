@@ -45,4 +45,12 @@ interface ListeningFootprintRepository {
      * @param currentYear 需要逐日明细的年份（通常为当前年）
      */
     suspend fun loadFootprint(currentYear: Int): ListeningFootprint
+
+    /**
+     * 仅执行「首次回填 + 到期年度结算补齐」，不返回数据。
+     *
+     * 供播放会话结算、打开播放统计页等时机调用，确保跨年 / 12-20 后即便用户
+     * 没有打开听歌足迹页，也能在明细被 12 个月保留策略清理前把当年冻结入年表。
+     */
+    suspend fun ensureUpToDate()
 }

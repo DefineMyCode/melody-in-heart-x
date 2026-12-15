@@ -5,6 +5,7 @@ import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlayStatsEntity
 import cn.com.dcsgo.mihx.domain.repository.DayDuration
+import cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository
 import cn.com.dcsgo.mihx.domain.repository.PlaybackStatsSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +35,7 @@ private const val TAG = "PlayStatsRepository"
  */
 class PlayStatsRepository(
     private val melodyDao: MelodyDao,
+    private val listeningFootprintRepository: ListeningFootprintRepository? = null,
 ) : cn.com.dcsgo.mihx.domain.repository.PlayStatsRepository {
 
     /** 获取指定歌曲的播放次数 */
@@ -138,6 +140,10 @@ class PlayStatsRepository(
             if (melodyDao.listeningLifetime() != null) {
                 melodyDao.addListeningLifetime(durationMs.coerceAtLeast(0L))
             }
+            // 每次播放结算也顺手做一次听歌足迹到期结算补齐：
+            // 这样只要正常听歌就会自动把跨年 / 12-20 后的年度数据冻结入年表，
+            // 不再依赖用户主动打开听歌足迹页（避免明细过期被清后永久丢失）。
+            runCatching { listeningFootprintRepository?.ensureUpToDate() }
         }
     }
 

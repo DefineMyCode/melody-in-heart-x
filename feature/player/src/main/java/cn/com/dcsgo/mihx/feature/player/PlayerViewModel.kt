@@ -319,6 +319,11 @@ class PlayerViewModel @Inject constructor(
     suspend fun loadListeningFootprint(): ListeningFootprint =
         listeningFootprintRepository.loadFootprint(java.time.LocalDate.now().year)
 
+    /** 仅触发听歌足迹的「到期结算补齐」（供打开播放统计页时调用，不返回数据）。 */
+    suspend fun ensureFootprintSettled() {
+        listeningFootprintRepository.ensureUpToDate()
+    }
+
     /**
      * 加载按播放次数降序排序的歌曲计数列表（songId, count）。
      * @param useRawCounts true 取原始播放次数，false 取有效播放次数。

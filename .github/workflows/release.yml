@@ -1,6 +1,7 @@
 name: Release Build
 
 # push v* tag 自动构建签名 release APK 并发布 GitHub Release。
+# Gitee Release 由 Hermes 在 CI 完成后手动同步(上传超时且耗时>构建, 2026-10-03 用户定; 2026-12-22 恢复该规则)。
 on:
   push:
     tags:
@@ -188,111 +189,3 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "$TAG" --notes-from-tag
           gh release upload "$TAG" "$APK" --clobber
-
-      - name: Sync to Gitee Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
-          APK: ${{ steps.version.outputs.apk }}
-        run: |
-          set -euo pipefail
-          test -n "${GITEE_TOKEN}"
-          # 全 python 完成: 读 GitHub release 说明 → 查/建 Gitee release → 传附件。
-          # 不经 shell 变量中转, 避免 release 正文中的引号破坏命令行。
-          python3 - <<'PY'
-          import json, os, subprocess, sys, time, urllib.parse, urllib.request
-
-          token = os.environ["GITEE_TOKEN"]
-          tag = os.environ["TAG"]
-          apk = os.environ["APK"]
-          base = "https://gitee.com/api/v5/repos/deng-chongshuang_admin/melody-in-heart-x/releases"
-
-          def api(url, data=None, method=None, timeout=120):
-              body = json.dumps(data).encode() if data is not None else None
-              headers = {"Content-Type": "application/json"} if body is not None else {}
-              req = urllib.request.Request(url, data=body, headers=headers)
-              if method is not None:
-                  req.get_method = lambda: method
-              with urllib.request.urlopen(req, timeout=timeout) as resp:
-                  raw = resp.read().decode()
-              return json.loads(raw) if raw.strip() else {}
-
-          def api_with_token(path, data=None, method=None):
-              sep = "&" if "?" in path else "?"
-              return api(
-                  f"{path}{sep}access_token={urllib.parse.quote(token)}",
-                  data=data,
-                  method=method,
-              )
-
-          body = subprocess.run(
-              ["gh", "release", "view", tag, "--json", "body", "--jq", ".body"],
-              capture_output=True, text=True,
-          ).stdout.strip() or tag
-
-          rid = 0
-          try:
-              existing = api_with_token(f"{base}?per_page=100")
-              items = existing if isinstance(existing, list) else []
-              rid = next(
-                  (r["id"] for r in items
-                   if isinstance(r, dict) and r.get("tag_name") == tag),
-                  0,
-              )
-          except Exception as exc:
-              print(f"list releases failed: {exc}")
-              rid = 0
-
-          if rid:
-              try:
-                  api_with_token(f"{base}/{rid}")
-                  api_with_token(
-                      f"{base}/{rid}",
-                      {"tag_name": tag, "target_commitish": "main", "name": tag, "body": body},
-                      method="PATCH",
-                  )
-              except Exception as exc:
-                  print(f"update release failed (ignored): {exc}")
-          else:
-              created = api_with_token(
-                  base,
-                  {"tag_name": tag, "target_commitish": "main", "name": tag, "body": body},
-              )
-              rid = created.get("id", 0)
-          if not rid:
-              sys.exit("::error::Gitee release 创建失败")
-
-          asset_name = os.path.basename(apk)
-          try:
-              assets = api_with_token(f"{base}/{rid}/assets")
-              if isinstance(assets, list) and any(
-                  isinstance(a, dict) and a.get("name") == asset_name for a in assets
-              ):
-                  print(f"Gitee 附件已存在, 跳过上传: {asset_name}")
-                  raise SystemExit(0)
-          except SystemExit:
-              raise
-          except Exception as exc:
-              print(f"list assets failed (继续上传): {exc}")
-
-          for attempt in range(1, 4):
-              out = subprocess.run(
-                  ["curl", "-sS", "-o", "/tmp/gitee_attach.json", "-w", "%{http_code}",
-                   "-X", "POST", f"{base}/{rid}/attach_files",
-                   "-F", f"access_token={token}", "-F", f"file=@{apk}",
-                   "--max-time", "1800"],
-                  capture_output=True, text=True,
-              )
-              code = out.stdout.strip()
-              if code in ("200", "201"):
-                  with open("/tmp/gitee_attach.json") as handle:
-                      result = json.load(handle)
-                  assert result.get("name"), result
-                  print(f"Gitee attachment OK: {result['name']}")
-                  break
-              print(f"attach attempt {attempt} failed (http={code}): {out.stderr.strip()[:300]}")
-              time.sleep(15)
-          else:
-              sys.exit("::error::Gitee 附件上传失败")
-          PY

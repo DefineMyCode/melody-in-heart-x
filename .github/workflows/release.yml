@@ -285,7 +285,7 @@ jobs:
                   capture_output=True, text=True,
               )
               code = out.stdout.strip()
-              if code == "200":
+              if code in ("200", "201"):
                   with open("/tmp/gitee_attach.json") as handle:
                       result = json.load(handle)
                   assert result.get("name"), result

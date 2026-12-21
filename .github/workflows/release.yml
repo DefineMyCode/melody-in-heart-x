@@ -82,7 +82,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
-          packages: platform-tools, build-tools;36.0.0
+          packages: platform-tools
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
@@ -119,8 +119,8 @@ jobs:
           set -euo pipefail
           TAG="${TAG_INPUT:-$GITHUB_REF_NAME}"
           test "$(git rev-parse HEAD)" = "$PINNED_SHA"
-          VERSION_NAME="$(./gradlew -q :app:printReleaseVersionName --no-daemon)"
-          VERSION_CODE="$(./gradlew -q :app:printReleaseVersionCode --no-daemon)"
+          VERSION_NAME="$(./gradlew -q :app:printReleaseVersionName --no-daemon | tail -1 | tr -d '\r')"
+          VERSION_CODE="$(./gradlew -q :app:printReleaseVersionCode --no-daemon | tail -1 | tr -d '\r')"
           if [[ -z "$VERSION_NAME" || ! "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
             echo "::error::Gradle 返回了无效版本值"
             exit 1

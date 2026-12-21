@@ -4,6 +4,7 @@ import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.domain.playback.ControllerQueuePlan
 import cn.com.dcsgo.mihx.domain.playback.PlaybackDurationTracker
 import cn.com.dcsgo.mihx.domain.playback.PlaybackSessionController
+import cn.com.dcsgo.mihx.domain.playback.PlaybackStartResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -49,6 +50,20 @@ class PlayerPlaybackSessionGraphTest {
     }
 
     @Test
+    fun pendingQueuePlaybackDoesNotOptimisticallyUpdateStateOrTracking() {
+        controller.queueResult = PlaybackStartResult.PENDING_CONNECTION
+        val queue = cn.com.dcsgo.mihx.core.model.PlayQueue().setQueue(listOf(song(2)), startIndex = 0)
+        state = state.copy(playQueue = queue, isPlaying = false)
+
+        val started = graph.startQueuePlayback(queue, index = 0)
+
+        assertFalse(started)
+        assertFalse(state.isPlaying)
+        assertEquals(null, trackedSongId)
+        assertEquals(null, tracker.startedSongId)
+    }
+
+    @Test
     fun pausePlaybackUpdatesStateAndRequestsSave() {
         state = state.copy(isPlaying = true)
 
@@ -68,12 +83,14 @@ class PlayerPlaybackSessionGraphTest {
         var isPlayingValue: Boolean? = false
         var duration = 0L
         var playedQueue = false
+        var queueResult = PlaybackStartResult.STARTED
         var playedSingle = false
         var paused = false
         var seekPosition: Long? = null
 
-        override fun playQueue(plan: ControllerQueuePlan) {
+        override fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult {
             playedQueue = true
+            return queueResult
         }
 
         override fun prepareQueue(plan: ControllerQueuePlan, positionMs: Long) = Unit

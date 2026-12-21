@@ -15,6 +15,7 @@ class PlayerQueueFacade(
     private val savePlaybackState: () -> Unit,
     private val log: (String) -> Unit,
     private val planner: PlaybackQueueActionPlanner = PlaybackQueueActionPlanner(),
+    private val onQueueSessionChanged: () -> Unit = {},
 ) {
     fun setPlayQueue(
         songs: List<Song>,
@@ -71,6 +72,11 @@ class PlayerQueueFacade(
         applyPlan(planner.removeSong(state().playQueue, songId))
     }
 
+    fun removeSongsFromPlayQueue(songIds: Collection<Int>) {
+        val plan = planner.removeSongs(state().playQueue, songIds) ?: return
+        applyPlan(plan)
+    }
+
     fun removeFromPlayQueueAt(index: Int) {
         applyPlan(planner.removeSongAt(state().playQueue, index))
     }
@@ -97,6 +103,7 @@ class PlayerQueueFacade(
     }
 
     private fun applyPlan(plan: PlaybackQueueActionPlanner.Plan) {
+        onQueueSessionChanged()
         updateState { current ->
             var updated = current.copy(playQueue = plan.queue)
             if (plan.exitInfinitePlay) {
@@ -116,7 +123,25 @@ class PlayerQueueFacade(
                     skipNextRefill = next.skipNextRefill,
                 )
             }
-            if (plan.clearCurrentSong) {
+            if (plan.removedSongIds.isNotEmpty()) {
+                updated = updated.copy(
+                    infinitePlayedSongIds = updated.infinitePlayedSongIds - plan.removedSongIds,
+                )
+                if (updated.nextPlaySongId in plan.removedSongIds) {
+                    updated = updated.copy(
+                        nextPlaySongId = null,
+                        playModeBeforeNext = null,
+                        skipNextRefill = false,
+                    )
+                }
+            }
+            if (plan.selectCurrentSong) {
+                updated = updated.copy(
+                    currentSong = plan.queue.currentSong,
+                    isPlaying = false,
+                    currentPositionMs = 0L,
+                )
+            } else if (plan.clearCurrentSong) {
                 updated = updated.copy(
                     currentSong = null,
                     isPlaying = false,

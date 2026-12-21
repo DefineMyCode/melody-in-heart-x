@@ -17,6 +17,7 @@ class PlayerMediaEventFacadeTest {
     private var refilledStartedSongId: Int? = null
     private var refillAdvancedAfterWrap = false
     private var syncedQueue: PlayQueue? = null
+    private var sleepTimerEvents = 0
     private val logs = mutableListOf<String>()
     private val facade = PlayerMediaEventFacade(
         state = { state },
@@ -30,6 +31,7 @@ class PlayerMediaEventFacadeTest {
         },
         syncPlayerQueue = { syncedQueue = it },
         log = { logs += it },
+        onSleepTimerSongEnded = { sleepTimerEvents++ },
     )
 
     @Test
@@ -93,6 +95,22 @@ class PlayerMediaEventFacadeTest {
         assertEquals(null, state.playModeBeforeNext)
         assertEquals(0, state.playQueue.currentIndex)
         assertEquals(state.playQueue, syncedQueue)
+    }
+
+    @Test
+    fun handleMediaItemEndedNotifiesSleepTimerExactlyOnce() {
+        facade.handleMediaItemEnded(naturalCompletion = true)
+
+        assertEquals(1, sleepTimerEvents)
+    }
+
+    @Test
+    fun manualSeekDoesNotNotifySleepTimerButStillStopsTracking() {
+        facade.handleMediaItemEnded(naturalCompletion = false)
+
+        assertEquals(0, sleepTimerEvents)
+        assertTrue(stoppedTracking)
+        assertTrue(clearedTrackedSong)
     }
 
     @Test

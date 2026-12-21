@@ -9,6 +9,7 @@ import cn.com.dcsgo.mihx.core.model.PlayQueue
 import cn.com.dcsgo.mihx.core.model.Playlist
 import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.core.model.SongEmotion
+import cn.com.dcsgo.mihx.domain.importing.FolderImportResult
 import cn.com.dcsgo.mihx.domain.model.DeleteSongResult
 import cn.com.dcsgo.mihx.domain.model.DuplicateSongGroup
 import cn.com.dcsgo.mihx.domain.model.FileCheckMode
@@ -21,6 +22,7 @@ import cn.com.dcsgo.mihx.domain.repository.PlaybackStatsSnapshot
 import cn.com.dcsgo.mihx.domain.repository.SongEmotionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import java.time.LocalDateTime
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -40,13 +42,13 @@ import kotlinx.coroutines.sync.withLock
  */
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
-    runtimeFactory: PlayerRuntimeFactory,
+    private val runtimeOwner: PlayerRuntimeOwner,
     private val mediaStorageStatsRepository: MediaStorageStatsRepository,
     private val songEmotionRepository: SongEmotionRepository,
     private val listeningFootprintRepository: ListeningFootprintRepository,
 ) : ViewModel() {
 
-    private val runtime = runtimeFactory.create(viewModelScope)
+    private val runtime = runtimeOwner.acquireForViewModel()
 
     private val playStatsRepository = runtime.playStatsRepository
     val uiState: StateFlow<PlayerUiState> = runtime.uiState
@@ -79,6 +81,24 @@ class PlayerViewModel @Inject constructor(
     /** 本地歌曲文件校验是否正在后台运行。 */
     val isValidating: StateFlow<Boolean> = runtime.isValidating
 
+    /** 校验失败信息（R-50）：页面据此展示错误并允许重试。 */
+    val validationError: StateFlow<String?> = runtime.validationError
+
+    /** 本次校验的开始时间（R-50）：用于判断屏幕上的结果是本次的还是旧的。 */
+    val validationStartedAt: StateFlow<LocalDateTime?> = runtime.validationStartedAt
+
+    /** 校验结果产生时间（R-50）：旧结果必须带时间戳。 */
+    val validationResultAt: StateFlow<LocalDateTime?> = runtime.validationResultAt
+
+    /** 重复扫描失败信息（R-50）。 */
+    val duplicateScanError: StateFlow<String?> = runtime.duplicateScanError
+
+    /** 重复扫描开始时间（R-50）。 */
+    val duplicateScanStartedAt: StateFlow<LocalDateTime?> = runtime.duplicateScanStartedAt
+
+    /** 重复扫描结果产生时间（R-50）。 */
+    val duplicateScanResultAt: StateFlow<LocalDateTime?> = runtime.duplicateScanResultAt
+
     /** Current playback queue. */
     val playQueue: PlayQueue get() = runtime.playQueue
 
@@ -87,10 +107,6 @@ class PlayerViewModel @Inject constructor(
 
     /** Current play mode. */
     val currentPlayMode: PlayMode get() = runtime.currentPlayMode
-
-    init {
-        runtime.start()
-    }
 
     /**
      * 秒切歌曲列表（M-5）：启动/增删/曲库变更时后台刷新，UI collectAsState 消费；
@@ -341,6 +357,11 @@ class PlayerViewModel @Inject constructor(
         runtime.importFolder(treeUri, onResult)
     }
 
+    /** 向应用壳提供可区分的导入结果；旧 PlayerRuntime 数量入口保持不变。 */
+    fun importFolderDetailed(treeUri: Uri, onResult: (FolderImportResult) -> Unit) {
+        runtime.importFolderDetailed(treeUri, onResult)
+    }
+
     /** Returns songs from a playlist using the current UI snapshot. */
     fun getSongsByPlaylist(playlist: Playlist): List<Song> = runtime.getSongsByPlaylist(playlist)
 
@@ -460,7 +481,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        // 仅释放当前界面的租约；Service 存活时播放期任务继续运行。
+        runtimeOwner.onViewModelCleared(runtime)
         super.onCleared()
-        runtime.onCleared()
     }
 }

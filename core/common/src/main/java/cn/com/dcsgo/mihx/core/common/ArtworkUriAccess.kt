@@ -50,8 +50,18 @@ object ArtworkUriAccess {
      */
     private val GRANT_TARGETS = listOf("com.android.systemui", "android")
 
-    /** 已授权过的 URI（进程内去重，避免重复 IPC）。 */
+    /**
+     * 已**成功**授权过的 URI（进程内去重表，按 URI 记账，仅用于计数探针与快速跳过）。
+     *
+     * 评审 2026-12-21 · R-77：旧实现在**授权调用之前**就记账——
+     * 一次 SecurityException / Provider 暂时不可用会让该 URI 在本进程内**永远不再重试**。
+     * 现在真正的去重键是 [grantedTargets] 里的 (目标包, URI)，
+     * 失败不记账（允许重试），成功才记账。
+     */
     private val grantedUris = ConcurrentHashMap.newKeySet<String>()
+
+    /** 已成功授权的 (目标包, URI) 组合；某个目标包失败不影响其它目标包。 */
+    private val grantedTargets = ConcurrentHashMap.newKeySet<String>()
 
     /** 已授权的 URI 数量（测试探针）。 */
     val grantedUriCount: Int get() = grantedUris.size
@@ -81,12 +91,20 @@ object ArtworkUriAccess {
     fun grantRead(context: Context, uri: Uri?) {
         if (!isOwnArtworkUri(context, uri)) return
         val target = uri ?: return
-        // 进程级去重表加容量上限，防止长期播放海量歌曲导致无界增长（超限清空仅退化为重新授权一次）
-        if (grantedUris.size >= 512) grantedUris.clear()
-        if (!grantedUris.add(target.toString())) return
         for (grantTarget in GRANT_TARGETS) {
+            // 按 (目标包, URI) 分别记账（R-77）：
+            // 某个目标包授权失败不影响其它包；失败**不记账**，下次调用仍会重试。
+            val key = "$grantTarget|${target}"
+            // 进程级去重表加容量上限，防止长期播放海量歌曲导致无界增长（超限清空仅退化为重新授权一次）
+            if (grantedTargets.size >= 512) {
+                grantedTargets.clear()
+                grantedUris.clear()
+            }
+            if (grantedTargets.contains(key)) continue
             try {
                 context.grantUriPermission(grantTarget, target, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                grantedTargets.add(key)
+                grantedUris.add(target.toString())
             } catch (e: Exception) {
                 AppLog.warning(TAG, "grantUriPermission($grantTarget) failed: ${e.message}")
             }
@@ -101,5 +119,6 @@ object ArtworkUriAccess {
     /** 测试用：清空授权去重表。 */
     fun resetGrants() {
         grantedUris.clear()
+        grantedTargets.clear()
     }
 }

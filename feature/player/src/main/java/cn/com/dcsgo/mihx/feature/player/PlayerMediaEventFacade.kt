@@ -31,7 +31,11 @@ class PlayerMediaEventFacade(
      *                      回绕说明窗口已耗尽：除了补队列，还会把当前歌曲跳到第一首新补充的歌曲，
      *                      避免回绕后重播旧窗口而不是继续播放新歌曲。
      */
-    fun handleMediaItemEnded(startedSongId: Int? = null, wrapped: Boolean = false) {
+    fun handleMediaItemEnded(
+        startedSongId: Int? = null,
+        wrapped: Boolean = false,
+        naturalCompletion: Boolean = true,
+    ) {
         // 探索播放：先取「刚结束的歌曲」实际收听时长（stopPlaybackTracking 会清零计时器）
         val endedSongId = trackedSongId()
         val playedMs = currentPlayedMs()
@@ -64,8 +68,10 @@ class PlayerMediaEventFacade(
 
         restorePlayModeAfterNextSong(startedSongId)
 
-        // 定时关闭「播完最后一曲」：当前歌曲已自然结束，暂停并收尾
-        onSleepTimerSongEnded()
+        // 手动 SEEK 也走上面的结算/补队逻辑，但只有自然结束才能触发「播完最后一曲」。
+        if (naturalCompletion) {
+            onSleepTimerSongEnded()
+        }
     }
 
     fun handlePlaybackEnded() {

@@ -129,6 +129,20 @@ android {
     }
 }
 
+tasks.register("printReleaseVersionName") {
+    description = "Prints the release versionName for CI metadata verification."
+    doLast {
+        println(android.defaultConfig.versionName)
+    }
+}
+
+tasks.register("printReleaseVersionCode") {
+    description = "Prints the release versionCode for CI metadata verification."
+    doLast {
+        println(android.defaultConfig.versionCode)
+    }
+}
+
 dependencies {
 
     implementation(project(":core:model"))

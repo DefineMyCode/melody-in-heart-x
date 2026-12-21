@@ -13,6 +13,8 @@ import androidx.compose.runtime.Stable
 data class SettingsRouteState(
     val globalUniformRandomEnabled: Boolean,
     val dailyListeningGoalMinutes: Int,
+    /** 通知权限是否已授予（R-70）：驱动「播放通知控制」按钮的启用态与文案。 */
+    val playbackNotificationEnabled: Boolean = false,
 )
 
 @Stable
@@ -37,5 +39,6 @@ fun SettingsRoute(
         onDailyListeningGoalMinutesChange = actions.onDailyListeningGoalMinutesChange,
         onRequestBluetoothPermission = actions.onRequestBluetoothPermission,
         onRequestNotificationPermission = actions.onRequestNotificationPermission,
+        playbackNotificationEnabled = state.playbackNotificationEnabled,
     )
 }

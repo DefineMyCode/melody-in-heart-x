@@ -10,6 +10,7 @@ import cn.com.dcsgo.mihx.core.model.ThemeVariant
 import cn.com.dcsgo.mihx.core.model.ScreenOrientationMode
 import cn.com.dcsgo.mihx.core.model.RandomEnhanceMode
 import cn.com.dcsgo.mihx.domain.model.SongSortMode
+import cn.com.dcsgo.mihx.domain.repository.PlayerSettingsValueRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -101,12 +102,17 @@ class PlayerSettingsRepository(
         legacyDefault = false,
     )
 
+    // 读侧归一化（R-82）：损坏的存储值不得流到 UI
     override val lyricFontScale: Flow<Float> = settingsStore.data.map { preferences ->
-        preferences[PlayerSettingsKeys.LYRIC_FONT_SCALE] ?: 1f
+        val stored = preferences[PlayerSettingsKeys.LYRIC_FONT_SCALE]
+        if (stored == null) PlayerSettingsValueRange.DEFAULT_LYRIC_FONT_SCALE
+        else PlayerSettingsValueRange.normalizeLyricFontScale(stored)
     }
 
     override val dailyListeningGoalMinutes: Flow<Int> = settingsStore.data.map { preferences ->
-        preferences[PlayerSettingsKeys.DAILY_LISTENING_GOAL_MINUTES] ?: 120
+        val stored = preferences[PlayerSettingsKeys.DAILY_LISTENING_GOAL_MINUTES]
+        if (stored == null) PlayerSettingsValueRange.DEFAULT_DAILY_LISTENING_GOAL_MINUTES
+        else PlayerSettingsValueRange.normalizeDailyListeningGoalMinutes(stored)
     }
 
     override val emotionScanPaused: Flow<Boolean> = settingsStore.data.map { preferences ->
@@ -147,6 +153,13 @@ class PlayerSettingsRepository(
     override suspend fun setSleepTimerPlayLastSong(enabled: Boolean) {
         settingsStore.edit { preferences ->
             preferences[PlayerSettingsKeys.SLEEP_TIMER_PLAY_LAST_SONG] = enabled
+        }
+    }
+
+    override suspend fun setSleepTimer(endAtMs: Long, playLastSong: Boolean) {
+        settingsStore.edit { preferences ->
+            preferences[PlayerSettingsKeys.SLEEP_TIMER_END_AT_MS] = endAtMs
+            preferences[PlayerSettingsKeys.SLEEP_TIMER_PLAY_LAST_SONG] = playLastSong
         }
     }
 
@@ -200,15 +213,18 @@ class PlayerSettingsRepository(
             .apply()
     }
 
+    // 写侧归一化（R-82）：非法值不落盘
     override suspend fun setLyricFontScale(scale: Float) {
+        val normalized = PlayerSettingsValueRange.normalizeLyricFontScale(scale)
         settingsStore.edit { preferences ->
-            preferences[PlayerSettingsKeys.LYRIC_FONT_SCALE] = scale
+            preferences[PlayerSettingsKeys.LYRIC_FONT_SCALE] = normalized
         }
     }
 
     override suspend fun setDailyListeningGoalMinutes(minutes: Int) {
+        val normalized = PlayerSettingsValueRange.normalizeDailyListeningGoalMinutes(minutes)
         settingsStore.edit { preferences ->
-            preferences[PlayerSettingsKeys.DAILY_LISTENING_GOAL_MINUTES] = minutes
+            preferences[PlayerSettingsKeys.DAILY_LISTENING_GOAL_MINUTES] = normalized
         }
     }
 

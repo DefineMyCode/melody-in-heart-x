@@ -143,12 +143,13 @@ class EmbeddedLyricsParserTest {
 
     @Test
     fun `sylt with named descriptor skips descriptor before entries`() {
+        // ID3v2.3 规范：每条是“文本 → 终止符 → 4 字节时间戳”，不是时间戳在前。
         val entries = byteArrayOf() +
-            be32(1_000) + "第一句".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00) +
-            be32(2_500) + "第二句".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00)
+            "第一句".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00) + be32(1_000) +
+            "第二句".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00) + be32(2_500)
         val data = byteArrayOf(
             0x03, 'e'.code.toByte(), 'n'.code.toByte(), 'g'.code.toByte(),
-            0x01, // 时间戳格式：MPEG tick 约定值（解析器仅透传）
+            0x02, // 时间戳格式：milliseconds
             0x01, // 内容类型：歌词
         ) + "abc".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0x00) + entries
 
@@ -160,6 +161,39 @@ class EmbeddedLyricsParserTest {
             listOf(1_000L to "第一句", 2_500L to "第二句"),
             lyrics!!.lines.map { it.timeMs to it.text },
         )
+    }
+
+    @Test
+    fun `sylt empty descriptor starts after zero content type`() {
+        val entries = "zero type".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00) + be32(300)
+        val data = byteArrayOf(
+            0x03, 'e'.code.toByte(), 'n'.code.toByte(), 'g'.code.toByte(),
+            0x02,
+            0x00, // contentType=other 的 0 不是描述符终止符；描述符从 index=6 开始
+            0x00,
+        ) + entries
+        val tag = tag(version = 3, frames = listOf(frame("SYLT", data)))
+
+        val lyrics = EmbeddedLyricsParser.parseId3v2LyricsFromStream(ByteArrayInputStream(tag))
+
+        assertNotNull(lyrics)
+        assertEquals(listOf(300L to "zero type"), lyrics!!.lines.map { it.timeMs to it.text })
+    }
+
+    @Test
+    fun `sylt MPEG frame timestamps are rejected instead of mislabeled as milliseconds`() {
+        val entries = "frame based".toByteArray(Charsets.UTF_8) + byteArrayOf(0x00) + be32(38)
+        val data = byteArrayOf(
+            0x03, 'e'.code.toByte(), 'n'.code.toByte(), 'g'.code.toByte(),
+            0x01, // MPEG frames：没有采样率/MPEG 版本时不能可靠换算 timeMs
+            0x01,
+            0x00,
+        ) + entries
+        val tag = tag(version = 3, frames = listOf(frame("SYLT", data)))
+
+        val lyrics = EmbeddedLyricsParser.parseId3v2LyricsFromStream(ByteArrayInputStream(tag))
+
+        assertNull(lyrics)
     }
 
     // ── 帧后填充 ──

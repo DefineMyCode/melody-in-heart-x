@@ -77,6 +77,31 @@ class PlayerControllerStateFacadeTest {
     }
 
     @Test
+    fun deferredQueuePlaybackStartsTrackingWhenActualSnapshotArrives() {
+        val songs = listOf(song(1))
+        state = state.copy(
+            songs = songs,
+            playQueue = PlayQueue().setQueue(songs, startIndex = 0),
+            currentSong = null,
+            isPlaying = false,
+        )
+        trackedSongId = null
+
+        facade.syncControllerPlaybackState(
+            snapshot(
+                mediaId = "1",
+                isPlaying = true,
+                currentPositionMs = 0L,
+                durationMs = 240_000L,
+            )
+        )
+
+        assertTrue(state.isPlaying)
+        assertEquals(1, trackedSongId)
+        assertEquals(Triple(1, 240_000L, 0L), playbackStart)
+    }
+
+    @Test
     fun syncControllerPlaybackStateNotifiesTickerWhenAdoptingLiveSession() {
         // live session 场景：UI 状态全新（息屏/后台回来、配置变更、ViewModel 重建），
         // 而服务端 ExoPlayer 仍在播放。Media3 只在 isPlaying 变化时回调 onIsPlayingChanged，

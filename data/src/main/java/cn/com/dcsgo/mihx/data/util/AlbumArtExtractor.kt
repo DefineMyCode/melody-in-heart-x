@@ -11,6 +11,7 @@ import cn.com.dcsgo.mihx.core.common.AppLog
 import cn.com.dcsgo.mihx.core.model.Song
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -223,6 +224,8 @@ object AlbumArtExtractor {
         // 每个写者用唯一临时文件：即便有超时后并发写入的写者，也不会共用同一个 .tmp 互相写坏；
         // 最终 rename 到 artFile 是原子的，内容同哈希应一致，最后完成者胜出即可。
         val tmpFile = File(cacheDir, "art_${hash}_${System.nanoTime()}.jpg.tmp")
+        var original: Bitmap? = null
+        var scaled: Bitmap? = null
         try {
             // 先采样解码到 ~512px 量级，避免整幅超大内嵌封面导致内存尖峰
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -240,31 +243,20 @@ object AlbumArtExtractor {
                 sampleSize *= 2
             }
             val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val original = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, decodeOptions)
+            val decoded = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, decodeOptions)
                 ?: return null
+            original = decoded
+            val scaledBitmap = scaleBitmap(decoded, TARGET_ALBUM_ART_PX)
+            scaled = scaledBitmap
 
-            val scaled = scaleBitmap(original, TARGET_ALBUM_ART_PX)
-            // 只在确实创建了新 bitmap 时回收 original，避免双重回收
-            if (scaled !== original) {
-                original.recycle()
-            }
-
-            // 原子落盘：先写临时文件，再 rename（同文件系统内 rename 是原子的）。
-            FileOutputStream(tmpFile).use { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 85, fos)
-            }
-            scaled.recycle()
-            if (!tmpFile.renameTo(artFile)) {
-                // rename 失败（目标已存在 / 跨设备）→ 退化为直接写最终名
-                tmpFile.copyTo(artFile, overwrite = true)
-                tmpFile.delete()
-            }
-
+            if (!writeJpegAtomically(scaledBitmap, tmpFile, artFile)) return null
             cacheWriteCounter.incrementAndGet()
             AppLog.info(TAG, "Album art cached: ${artFile.absolutePath}")
             return shareableUri(ctx, artFile)
         } finally {
-            // 失败时别留下半截 .tmp
+            // 解码、缩放、压缩或落盘任一异常都必须回收；同一实例只回收一次。
+            if (scaled !== original) scaled?.recycle()
+            original?.recycle()
             if (tmpFile.exists()) tmpFile.delete()
             // M-8（评审）：仅在本线程真正获得写入权时移除 hash 标记。
             // 超时 break 的线程从未 add 成功，若无条件 remove 会删掉真正持有者的标记，
@@ -278,6 +270,30 @@ object AlbumArtExtractor {
                     artWriteLock.unlock()
                 }
             }
+        }
+    }
+
+    /**
+     * JPEG 先完整写入临时文件再原子发布。compress=false、写异常或 rename 失败均不得
+     * 留下新正式缓存；若另一写者已经发布完整文件，可复用该文件，但绝不 copy 覆盖。
+     */
+    internal fun writeJpegAtomically(
+        bitmap: Bitmap,
+        tmpFile: File,
+        artFile: File,
+        rename: (File, File) -> Boolean = { source, target -> source.renameTo(target) },
+        compress: (Bitmap, OutputStream) -> Boolean = { source, output ->
+            source.compress(Bitmap.CompressFormat.JPEG, 85, output)
+        },
+    ): Boolean {
+        try {
+            FileOutputStream(tmpFile).use { output ->
+                if (!compress(bitmap, output)) return false
+            }
+            if (rename(tmpFile, artFile)) return true
+            return artFile.isFile && artFile.length() > 0L
+        } finally {
+            if (tmpFile.exists()) tmpFile.delete()
         }
     }
 

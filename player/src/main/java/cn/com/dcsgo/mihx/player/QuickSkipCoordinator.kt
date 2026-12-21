@@ -5,6 +5,7 @@ import cn.com.dcsgo.mihx.domain.quickskip.QuickSkipActions
 import cn.com.dcsgo.mihx.domain.repository.PlaylistRepository
 import cn.com.dcsgo.mihx.domain.repository.QuickSkipRepository
 import cn.com.dcsgo.mihx.domain.repository.SongRepository
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 秒切歌曲协调器。
@@ -19,6 +20,14 @@ class QuickSkipCoordinator(
         val songIds = quickSkipRepository.getSongIds()
         return songRepository.observeSongsSnapshot().filter { it.id in songIds }
     }
+
+    /**
+     * 秒切列表变化的可观察流（R-47）。
+     *
+     * 播放结算自动增删、用户手动增删都会经 Room 失效通知自动发射，
+     * UI 不再需要"记得在合适的时机刷新"。
+     */
+    override fun observeSongIds(): Flow<Set<Int>> = quickSkipRepository.observeSongIds()
 
     override suspend fun add(songId: Int): Boolean = quickSkipRepository.add(songId)
 

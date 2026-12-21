@@ -22,6 +22,7 @@ import cn.com.dcsgo.mihx.data.local.entity.SongArtistCrossRef
 import cn.com.dcsgo.mihx.data.local.entity.SongEntity
 import cn.com.dcsgo.mihx.data.local.entity.SongGroupOverrideEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -209,6 +210,7 @@ class SharedPreferencesLegacyJsonMigrationTest {
         ): List<cn.com.dcsgo.mihx.data.local.dao.SongPlayCountRow> = emptyList()
         override suspend fun playStat(songId: Int): PlayStatsEntity? = playStats.firstOrNull { it.songId == songId }
         override suspend fun quickSkipSongs(): List<QuickSkipSongEntity> = quickSkipSongs
+        override fun observeQuickSkipSongs(): Flow<List<QuickSkipSongEntity>> = flowOf(quickSkipSongs)
         override suspend fun quickSkipSong(songId: Int): QuickSkipSongEntity? = quickSkipSongs.firstOrNull { it.songId == songId }
         override suspend fun quickSkipShortPlay(songId: Int): QuickSkipShortPlayEntity? =
             quickSkipShortPlayCounts.firstOrNull { it.songId == songId }

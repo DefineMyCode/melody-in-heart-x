@@ -2,12 +2,15 @@ package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.core.common.AppLog
 import cn.com.dcsgo.mihx.domain.repository.PlayerSettingsRepository
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val TAG = "PlayerSleepTimer"
 private const val TICK_INTERVAL_MS = 1_000L
@@ -31,13 +34,15 @@ class PlayerSleepTimerCoordinator(
     private val pausePlayback: () -> Unit,
 ) {
     private var tickerJob: Job? = null
+    private val operationMutex = Mutex()
+    private val operationGeneration = AtomicLong(0L)
 
     /** 应用启动时恢复未过期的定时关闭（M-5：改用设置流 first()，不再同步 runBlocking） */
     suspend fun restore() {
         val endAtMs = settings.sleepTimerEndAtMs.first()
         if (endAtMs <= 0L) return
         if (endAtMs <= System.currentTimeMillis()) {
-            settings.setSleepTimerEndAtMs(0L)
+            settings.setSleepTimer(endAtMs = 0L, playLastSong = false)
             return
         }
         val playLastSong = settings.sleepTimerPlayLastSong.first()
@@ -49,44 +54,53 @@ class PlayerSleepTimerCoordinator(
                 sleepTimerPausePending = false,
             )
         }
-        startTicker()
+        startTicker(operationGeneration.get())
     }
 
-    /** 开始定时关闭 */
+    /** 开始定时关闭；挂起期间若出现更新操作，本操作不得再写 UI 或复活 ticker。 */
     suspend fun start(durationMinutes: Int, playLastSong: Boolean) {
-        val endAtMs = System.currentTimeMillis() + durationMinutes.coerceAtLeast(1) * 60_000L
-        settings.setSleepTimerEndAtMs(endAtMs)
-        settings.setSleepTimerPlayLastSong(playLastSong)
-        updateState {
-            it.copy(
-                isSleepTimerActive = true,
-                sleepTimerEndAtMs = endAtMs,
-                sleepTimerPlayLastSong = playLastSong,
-                sleepTimerPausePending = false,
-            )
+        val generation = operationGeneration.incrementAndGet()
+        operationMutex.withLock {
+            if (generation != operationGeneration.get()) return@withLock
+            val endAtMs = System.currentTimeMillis() + durationMinutes.coerceAtLeast(1) * 60_000L
+            settings.setSleepTimer(endAtMs = endAtMs, playLastSong = playLastSong)
+            if (generation != operationGeneration.get()) return@withLock
+            updateState {
+                it.copy(
+                    isSleepTimerActive = true,
+                    sleepTimerEndAtMs = endAtMs,
+                    sleepTimerPlayLastSong = playLastSong,
+                    sleepTimerPausePending = false,
+                )
+            }
+            AppLog.debug(TAG, "定时关闭已设置: ${durationMinutes}分钟, 播完最后一曲=$playLastSong")
+            startTicker(generation)
         }
-        AppLog.debug(TAG, "定时关闭已设置: ${durationMinutes}分钟, 播完最后一曲=$playLastSong")
-        startTicker()
     }
 
-    /** 取消定时关闭 */
+    /** 取消定时关闭；与 start 共用串行锁和同一个原子组合写入。 */
     suspend fun cancel() {
-        settings.setSleepTimerEndAtMs(0L)
-        tickerJob?.cancel()
-        tickerJob = null
-        // M-6 后倒计时 tick 只写窄流，uiState 值已不代表窄流——取消必须显式复位窄流，
-        // 否则 Chip 上残留的倒计时不会消失（2026-09-03 回归修复）。
-        resetRemainingMs()
-        updateState {
-            it.copy(
-                isSleepTimerActive = false,
-                sleepTimerEndAtMs = 0L,
-                sleepTimerRemainingMs = 0L,
-                sleepTimerPlayLastSong = false,
-                sleepTimerPausePending = false,
-            )
+        val generation = operationGeneration.incrementAndGet()
+        operationMutex.withLock {
+            if (generation != operationGeneration.get()) return@withLock
+            settings.setSleepTimer(endAtMs = 0L, playLastSong = false)
+            if (generation != operationGeneration.get()) return@withLock
+            tickerJob?.cancel()
+            tickerJob = null
+            // M-6 后倒计时 tick 只写窄流，uiState 值已不代表窄流——取消必须显式复位窄流，
+            // 否则 Chip 上残留的倒计时不会消失（2026-09-03 回归修复）。
+            resetRemainingMs()
+            updateState {
+                it.copy(
+                    isSleepTimerActive = false,
+                    sleepTimerEndAtMs = 0L,
+                    sleepTimerRemainingMs = 0L,
+                    sleepTimerPlayLastSong = false,
+                    sleepTimerPausePending = false,
+                )
+            }
+            AppLog.debug(TAG, "定时关闭已取消")
         }
-        AppLog.debug(TAG, "定时关闭已取消")
     }
 
     /** 歌曲自然结束时调用：处理「播完最后一曲」的到点暂停 */
@@ -97,10 +111,11 @@ class PlayerSleepTimerCoordinator(
         }
     }
 
-    private fun startTicker() {
+    private fun startTicker(generation: Long) {
+        if (generation != operationGeneration.get()) return
         tickerJob?.cancel()
         tickerJob = scope.launch {
-            while (isActive) {
+            while (isActive && generation == operationGeneration.get()) {
                 val endAtMs = state().sleepTimerEndAtMs
                 if (endAtMs <= 0L) break
                 val remainingMs = endAtMs - System.currentTimeMillis()

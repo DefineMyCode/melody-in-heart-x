@@ -39,9 +39,20 @@ class MediaItemWrapDetectionTest {
 
     @Test
     fun tinyWindowBackwardIsTreatedAsWrap() {
-        // 2 首窗口从索引 1 回到 0：索引判据无法区分“上一首”与“回绕”，
-        // 无限播放下视为回绕触发补队列是无害的（补队列 planner 会自动去重）
-        assertTrue(isMediaItemWrap(previousIndex = 1, newIndex = 0, mediaItemCount = 2))
+        assertTrue(
+            isMediaItemWrap(
+                previousIndex = 1,
+                newIndex = 0,
+                mediaItemCount = 2,
+                transitionReason = androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+            )
+        )
+    }
+
+    @Test
+    fun tinyWindowManualBackwardIsNotTreatedAsWrap() {
+        // 手动 SEEK 的 1→0 在两项窗口中方向有歧义，不能据此把上一首误判为回绕。
+        assertFalse(isMediaItemWrap(previousIndex = 1, newIndex = 0, mediaItemCount = 2))
     }
 
     @Test

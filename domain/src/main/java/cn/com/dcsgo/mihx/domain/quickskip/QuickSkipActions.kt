@@ -1,6 +1,7 @@
 package cn.com.dcsgo.mihx.domain.quickskip
 
 import cn.com.dcsgo.mihx.core.model.Song
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 秒切歌曲业务入口（域层）。
@@ -9,6 +10,9 @@ import cn.com.dcsgo.mihx.core.model.Song
  */
 interface QuickSkipActions {
     suspend fun getSongs(): List<Song>
+
+    /** 秒切列表变化的可观察流（R-47）：表内容一变就发射。 */
+    fun observeSongIds(): Flow<Set<Int>>
     suspend fun add(songId: Int): Boolean
     suspend fun remove(songId: Int): Boolean
     suspend fun contains(songId: Int): Boolean

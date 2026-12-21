@@ -16,11 +16,12 @@ class ImportCoordinator(
         treeUri: Uri,
         onProgress: (processed: Int, total: Int) -> Unit,
     ): ImportResult {
-        val addedCount = importRepository.importFolder(treeUri, onProgress)
+        val outcome = importRepository.importFolder(treeUri, onProgress)
         return ImportResult(
-            addedCount = addedCount,
+            addedCount = outcome.addedCount,
             songs = songRepository.observeSongsSnapshot(),
             playlists = playlistRepository.getPlaylists(),
+            outcome = outcome,
         )
     }
 }

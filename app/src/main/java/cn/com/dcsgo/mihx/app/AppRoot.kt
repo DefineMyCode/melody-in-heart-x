@@ -70,7 +70,7 @@ import cn.com.dcsgo.mihx.ui.components.rememberToastHost
 import cn.com.dcsgo.mihx.ui.theme.LocalPlaybackPanelTokens
 import cn.com.dcsgo.mihx.ui.theme.MusicplayerTheme
 import cn.com.dcsgo.mihx.ui.theme.PlaybackPanelTokens
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -87,7 +87,6 @@ fun AppRoot(
     moodTimeSlotViewModel: cn.com.dcsgo.mihx.app.mood.MoodTimeSlotViewModel = viewModel(),
 ) {
     val toastHost = rememberToastHost()
-    val toastHostCoroutine = rememberCoroutineScope()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val activeRoute = backStackEntry?.destination?.route
@@ -156,14 +155,8 @@ fun AppRoot(
 
     val permissionCoordinator = rememberPermissionCoordinator(
         onFolderSelected = { uri ->
-            playerViewModel.importFolder(uri) { count ->
-                toastHost.showToast(
-                    if (count > 0) {
-                        "✓ 已添加 $count 首歌曲"
-                    } else {
-                        "未在该文件夹中找到音乐文件"
-                    },
-                )
+            playerViewModel.importFolderDetailed(uri) { result ->
+                folderImportToastMessage(result)?.let(toastHost::showToast)
             }
         },
         onPermissionDenied = toastHost::showToast,
@@ -172,7 +165,7 @@ fun AppRoot(
     fun deleteSongWithToast(songId: Int) {
         // M-3（评审 2026-09-03）：deleteSong 现为 suspend（底层 SAF 跨进程删除已调度到 IO），
         // 调用链整体挂起，避免主线程被 ContentProvider 调用阻塞导致 ANR。
-        toastHostCoroutine.launch {
+        playerViewModel.viewModelScope.launch {
             when (val result = playerViewModel.deleteSong(songId)) {
                 is DeleteSongResult.Success -> toastHost.showToast(result.message)
                 is DeleteSongResult.Failure -> toastHost.showToast(result.reason)

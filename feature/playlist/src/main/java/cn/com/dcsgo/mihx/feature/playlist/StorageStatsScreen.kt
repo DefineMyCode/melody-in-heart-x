@@ -261,7 +261,10 @@ private fun StatsScopeCard() {
             fontWeight = FontWeight.Bold,
         )
         Spacer(modifier = Modifier.height(8.dp))
-        ScopeBullet("只统计通过「添加文件夹」导入、且本地文件仍存在的歌曲。")
+        // R-80：口径必须与实现一致。实现优先读库内持久化的大小，
+        // 缺失项才向系统查询；并不逐首校验文件是否仍存在——
+        // 文件在应用外被删除时，旧大小仍会计入，直到执行一次文件校验。
+        ScopeBullet("只统计通过「添加文件夹」导入的歌曲；占用空间以库内记录为准，文件被外部删除后需执行一次校验才会同步。")
         ScopeBullet("音质按文件实际参数判定，不参考平台会员档位；扩展名只是容器。")
         ScopeBullet("无损与高解析需要位深、采样率同时达标；DSD 直接归入高解析。")
         ScopeBullet("位深缺失但采样率达到 44.1kHz 时，仍按无损计。")

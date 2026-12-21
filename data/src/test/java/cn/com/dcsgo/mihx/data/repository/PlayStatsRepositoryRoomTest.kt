@@ -24,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 
@@ -139,6 +140,7 @@ class PlayStatsRepositoryRoomTest {
         ): List<cn.com.dcsgo.mihx.data.local.dao.SongPlayCountRow> = emptyList()
         override suspend fun playStat(songId: Int): PlayStatsEntity? = playStats.firstOrNull { it.songId == songId }
         override suspend fun quickSkipSongs(): List<QuickSkipSongEntity> = quickSkipSongs
+        override fun observeQuickSkipSongs(): Flow<List<QuickSkipSongEntity>> = flowOf(quickSkipSongs)
         override suspend fun quickSkipSong(songId: Int): QuickSkipSongEntity? =
             quickSkipSongs.firstOrNull { it.songId == songId }
         override suspend fun quickSkipShortPlay(songId: Int): QuickSkipShortPlayEntity? =

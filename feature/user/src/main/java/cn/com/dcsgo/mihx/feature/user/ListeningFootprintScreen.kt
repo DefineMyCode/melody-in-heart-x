@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,10 +36,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,51 +55,107 @@ import cn.com.dcsgo.mihx.core.common.time.formatHoursMinutes
 import cn.com.dcsgo.mihx.domain.repository.DayDuration
 import cn.com.dcsgo.mihx.domain.repository.ListeningFootprint
 import cn.com.dcsgo.mihx.domain.repository.YearListeningStat
+import java.time.Clock
 import java.time.LocalDate
-import java.time.temporal.TemporalAdjusters
+import kotlinx.coroutines.delay
 
 private val WEEK_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 private val TAB_LABELS = listOf("周", "月", "年")
 
 /**
- * 听歌足迹页。
+ * 听歌足迹页（显式状态模型，R-49 / R-51）。
  *
  * 结构（单个 LazyColumn，标题与总时长随滚动滚出，周/月/年 Tab 吸顶）：
  * - 顶部：标题栏（返回 + 听歌足迹）+ 全局累计总时长；
  * - 吸顶：周 / 月 / 年 切换；
  * - 内容：周 → 本年第 N 周柱状图（左右切换）；月 → 本月日历热力图（左右切换）；年 → 年度卡片。
+ *
+ * 状态由 [ListeningFootprintUiState] 显式给出：加载中 / 有数据 / 读取失败。
+ * 读取失败时展示错误信息并提供重试；头部（标题 + 返回）在三种状态下都渲染。
+ *
+ * @param state          页面状态（加载中 / 有数据 / 读取失败）
+ * @param onBack         返回
+ * @param dailyListeningGoalMinutes 每日听歌时长目标（分钟）
+ * @param clock          可注入时钟（决定「今天」；默认系统时钟）
+ * @param onDateChanged  跨午夜时回调新日期，上层据此重新查询统计
+ * @param onRetry        读取失败后的重试
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListeningFootprintScreen(
-    footprint: ListeningFootprint?,
-    isLoading: Boolean,
-    currentYear: Int,
-    dailyListeningGoalMinutes: Int,
+    state: ListeningFootprintUiState,
     onBack: () -> Unit,
+    dailyListeningGoalMinutes: Int = 120,
+    clock: Clock = Clock.systemDefaultZone(),
+    onDateChanged: (LocalDate) -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
+    // 「今天」不再被 remember 固定：跨午夜由时钟检测后刷新，并通知上层重新查询（R-51）。
+    var today by remember { mutableStateOf(LocalDate.now(clock)) }
+    val currentClock by rememberUpdatedState(clock)
+    val currentOnDateChanged by rememberUpdatedState(onDateChanged)
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = LocalDate.now(currentClock)
+            if (isCalendarDateChanged(today, now)) {
+                today = now
+                currentOnDateChanged(now)
+            }
+            delay(millisUntilNextDateCheck(currentClock))
+        }
+    }
+
     Scaffold(containerColor = MaterialTheme.colorScheme.surface) { padding ->
-        if (footprint == null) {
-            Box(
+        val content = state as? ListeningFootprintUiState.Content
+        if (content == null) {
+            FootprintStatusSection(
+                onBack = onBack,
                 modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator()
-                } else {
-                    Text(
-                        text = "暂无听歌数据",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                when (state) {
+                    ListeningFootprintUiState.Loading -> {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "正在加载听歌数据…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    is ListeningFootprintUiState.Error -> {
+                        Text(
+                            text = "读取听歌数据失败",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Button(
+                            onClick = onRetry,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("重试")
+                        }
+                    }
+
+                    else -> Unit
                 }
             }
             return@Scaffold
         }
 
-        val today = remember { LocalDate.now() }
+        val footprint = content.footprint
+        val currentYear = content.currentYear.takeIf { it > 0 } ?: today.year
         val dailyMap = remember(footprint.yearDaily) {
             footprint.yearDaily.associate { it.day to it.durationMs }
         }
@@ -159,12 +219,75 @@ fun ListeningFootprintScreen(
     }
 }
 
+/**
+ * 过渡兼容入口（R-49）：把旧的「footprint + isLoading」参数映射为显式状态模型。
+ *
+ * 仅供尚未改造的 [ListeningFootprintRoute] 使用；新代码请直接调用接受
+ * [ListeningFootprintUiState] 的重载，避免再次出现「null 既表示加载中又表示读取失败」。
+ */
+@Composable
+fun ListeningFootprintScreen(
+    footprint: ListeningFootprint?,
+    isLoading: Boolean,
+    currentYear: Int,
+    dailyListeningGoalMinutes: Int,
+    onBack: () -> Unit,
+) {
+    val state = when {
+        isLoading -> ListeningFootprintUiState.Loading
+        footprint != null -> ListeningFootprintUiState.Content(footprint, currentYear)
+        else -> ListeningFootprintUiState.Error("未能读取听歌数据")
+    }
+    ListeningFootprintScreen(
+        state = state,
+        onBack = onBack,
+        dailyListeningGoalMinutes = dailyListeningGoalMinutes,
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 状态骨架（加载中 / 读取失败）
+// ─────────────────────────────────────────────────────────────────
+
+/**
+ * 加载中 / 读取失败时的页面骨架：头部照常渲染，数据区居中展示状态。
+ */
+@Composable
+private fun FootprintStatusSection(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier = modifier) {
+        FootprintHeader(lifetimeTotalMs = null, onBack = onBack)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                content()
+            }
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────
 // 头部（标题 + 总时长）
 // ─────────────────────────────────────────────────────────────────
 
+/**
+ * 页面头部：标题 + 返回 + 累计总时长。
+ *
+ * 头部不依赖成功数据：[lifetimeTotalMs] 为 null（加载中 / 读取失败）时总时长显示「—」，
+ * 但标题与返回按钮照常渲染（R-49）。
+ */
 @Composable
-private fun FootprintHeader(lifetimeTotalMs: Long, onBack: () -> Unit) {
+private fun FootprintHeader(lifetimeTotalMs: Long?, onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -194,7 +317,7 @@ private fun FootprintHeader(lifetimeTotalMs: Long, onBack: () -> Unit) {
             modifier = Modifier.padding(start = 12.dp),
         )
         Text(
-            text = formatHoursMinutes(lifetimeTotalMs),
+            text = lifetimeTotalMs?.let { formatHoursMinutes(it) } ?: "—",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.ExtraBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -639,8 +762,8 @@ private fun EmptyHint(text: String) {
 
 /** 该年从年初所在周一 → 今天所在周一，逐周（周一为起点）。 */
 private fun mondaysOfYear(year: Int, today: LocalDate): List<LocalDate> {
-    val lastMonday = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-    var cursor = LocalDate.of(year, 1, 1).with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    val lastMonday = weekStartOf(today)
+    var cursor = weekStartOf(LocalDate.of(year, 1, 1))
     val result = mutableListOf<LocalDate>()
     while (!cursor.isAfter(lastMonday)) {
         result.add(cursor)

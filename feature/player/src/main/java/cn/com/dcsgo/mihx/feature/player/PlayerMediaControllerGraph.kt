@@ -1,6 +1,7 @@
 package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.core.common.AppLog
+import cn.com.dcsgo.mihx.domain.playback.ControllerPlaybackSnapshot
 import cn.com.dcsgo.mihx.domain.playback.PlaybackControllerCallbacks
 import cn.com.dcsgo.mihx.domain.playback.PlaybackControllerPortFactory
 
@@ -9,7 +10,7 @@ private const val TAG = "PlayerMediaControllerGraph"
 internal class PlayerMediaControllerGraph(
     playbackControllerPortFactory: PlaybackControllerPortFactory,
     private val controllerStateAdapter: PlayerControllerStateAdapter,
-    private val handleMediaItemEnded: (Int?, Boolean) -> Unit,
+    private val handleMediaItemEnded: (Int?, Boolean, Boolean) -> Unit,
     private val handlePlaybackEnded: () -> Unit,
     private val handlePlayerError: (Int?) -> Unit = {},
     private val handleControllerUnavailable: (Int, String) -> Unit = { _, _ -> },
@@ -18,7 +19,7 @@ internal class PlayerMediaControllerGraph(
         PlaybackControllerCallbacks(
             onIsPlayingChanged = controllerStateAdapter::handleIsPlayingChanged,
             onMediaItemEnded = handleMediaItemEnded,
-            onPlaybackSnapshot = controllerStateAdapter::sync,
+            onPlaybackSnapshot = { snapshot -> sync(snapshot) },
             onPlaybackEnded = handlePlaybackEnded,
             onPlayerError = handlePlayerError,
             onControllerUnavailable = handleControllerUnavailable,
@@ -33,7 +34,7 @@ internal class PlayerMediaControllerGraph(
         // onConnected 在 controller 连接成功、完成首次状态同步之后回调一次，
         // 供恢复流程等「依赖 controller 真实状态」的决策使用（见 PlayerPersistenceGraph）。
         playbackController.connect { snapshot ->
-            controllerStateAdapter.sync(snapshot)
+            sync(snapshot)
             onConnected()
         }
     }
@@ -48,7 +49,7 @@ internal class PlayerMediaControllerGraph(
     }
 
     fun syncCurrentPlaybackState() {
-        playbackController.snapshot()?.let(controllerStateAdapter::sync)
+        playbackController.snapshot()?.let(::sync)
     }
 
     fun release() {
@@ -61,5 +62,15 @@ internal class PlayerMediaControllerGraph(
 
     fun logError(message: String, error: Throwable) {
         AppLog.error(TAG, message, error)
+    }
+
+    private fun sync(snapshot: ControllerPlaybackSnapshot) {
+        val queueInfo = playbackController.queueInfo()
+        controllerStateAdapter.sync(
+            snapshot.copy(
+                controllerMediaItemIndex = queueInfo?.currentMediaItemIndex,
+                controllerMediaItemCount = queueInfo?.mediaItemCount,
+            ),
+        )
     }
 }

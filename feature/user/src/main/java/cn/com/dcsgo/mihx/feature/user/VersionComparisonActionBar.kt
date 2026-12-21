@@ -36,6 +36,7 @@ import cn.com.dcsgo.mihx.core.common.time.formatDurationTime
 internal fun ComparisonActionBar(
     currentPositionMs: Long,
     durationMs: Long,
+    seekEnabled: Boolean,
     onSeekTo: (Long) -> Unit,
     onPlayReference: () -> Unit,
 ) {
@@ -59,6 +60,7 @@ internal fun ComparisonActionBar(
                         dragPosition = null
                     },
                     valueRange = 0f..maxDuration,
+                    enabled = seekEnabled,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(modifier = Modifier.fillMaxWidth()) {

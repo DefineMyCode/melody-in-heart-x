@@ -64,6 +64,40 @@ class ControllerQueuePlannerTest {
         assertEquals(1, plan?.startIndex)
     }
 
+    @Test
+    fun sourceQueueIndexForWindowKeepsDuplicateOccurrence() {
+        val queue = PlayQueue().setQueue(songsFromIds(1, 2, 2, 3), startIndex = 1)
+
+        val sourceIndex = ControllerQueuePlanner.sourceQueueIndexForWindow(
+            queue = queue,
+            controllerIndex = 2,
+            controllerItemCount = 4,
+            isPlayable = { true },
+        )
+
+        assertEquals(2, sourceIndex)
+    }
+
+    @Test
+    fun sourceQueueIndexForWindowAppliesWindowOffset() {
+        val queue = PlayQueue().setQueue(songs(10), startIndex = 5)
+
+        val sourceIndex = ControllerQueuePlanner.sourceQueueIndexForWindow(
+            queue = queue,
+            controllerIndex = 2,
+            controllerItemCount = 6,
+            previousCount = 2,
+            nextCount = 3,
+            isPlayable = { true },
+        )
+
+        assertEquals(5, sourceIndex)
+    }
+
+    private fun songsFromIds(vararg ids: Int): List<Song> = ids.map { id ->
+        Song(id = id, title = "Song $id", artist = "Artist")
+    }
+
     private fun songs(count: Int): List<Song> = (1..count).map { id ->
         Song(
             id = id,

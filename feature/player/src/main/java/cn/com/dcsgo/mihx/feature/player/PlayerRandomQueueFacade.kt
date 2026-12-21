@@ -10,6 +10,8 @@ import cn.com.dcsgo.mihx.domain.playback.ExplorePlaybackPolicy
 import cn.com.dcsgo.mihx.domain.playback.MoodSlotPolicy
 import cn.com.dcsgo.mihx.domain.playback.MoodSlotResolver
 import cn.com.dcsgo.mihx.domain.playback.RandomQueuePlanner
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 
 /**
@@ -33,6 +35,8 @@ class PlayerRandomQueueFacade(
     private val playFromQueue: (PlayQueue, Int) -> Unit,
     private val rawPlayCounts: suspend (List<Int>) -> Map<Int, Int> = { emptyMap() },
     private val log: (String) -> Unit,
+    /** 补队列单飞锁（R-27）：保证同一时刻只有一条补队列路径在规划与提交。 */
+    private val refillMutex: Mutex = Mutex(),
     /** 会话标记（无限/探索播放）变更后立即排队落盘，避免用户随即杀进程时状态丢失。 */
     private val savePlaybackState: () -> Unit = {},
     private val planner: RandomQueuePlanner = RandomQueuePlanner(),
@@ -255,9 +259,19 @@ class PlayerRandomQueueFacade(
      *                         否则保持当前歌曲不变，仅扩展队列（播放页下一首按钮的切歌前补队列路径）。
      */
     suspend fun refillInfinitePlayQueue(startedSongId: Int? = null, advanceAfterWrap: Boolean = false) {
+        // 单飞（R-27）：手动「下一首」与 Media3 回调可能同时触发补队列。
+        // 不串行化时两者基于同一份旧快照规划，后完成者会把先完成者的结果覆盖掉。
+        refillMutex.withLock {
+            refillInfinitePlayQueueLocked(startedSongId, advanceAfterWrap)
+        }
+    }
+
+    /** 补队列主体；已在 [refillMutex] 内串行执行，因此可以直接读最新状态并提交。 */
+    private suspend fun refillInfinitePlayQueueLocked(startedSongId: Int?, advanceAfterWrap: Boolean) {
         val current = state()
         if (!current.isInfinitePlay) return
 
+        val plannedFromQueue = current.playQueue
         val mood = activeMoodSlot()
         val baseSongs = mood?.let { filterOutExcludedMoodTags(current.songs, it) } ?: current.songs
         val moodPool = mood?.let { filterByMoodTags(baseSongs, it) }
@@ -273,7 +287,9 @@ class PlayerRandomQueueFacade(
             playCounts = rawPlayCounts(primaryPool.map { it.id }),
             // 普通无限随机（或情绪池为空已回退全库）保持原有的全库循环；
             // 仅严格情绪池在剩余不足一批时只补剩余，等它耗尽后再降级。
-            allowHistoryReset = moodPool == null,
+            // 情绪池与全库等大时（词条覆盖了整库），历史重置语义等同普通无限随机（R-30）：
+            // 否则历史覆盖全部后既不能重置、也无法降级补歌，队列会彻底补不出来。
+            allowHistoryReset = moodPool == null || moodPool.size == baseSongs.size,
         )
         var usedFallback = false
 
@@ -296,6 +312,13 @@ class PlayerRandomQueueFacade(
                 playCounts = rawPlayCounts(baseSongs.map { it.id }),
                 allowHistoryReset = true,
             )
+        }
+
+        // 规划期间队列可能被替换（手动切歌、删歌、另一条补队路径）：
+        // 此时旧计划作废，交给最新状态重新规划，避免后完成者覆盖先完成者（R-27）。
+        if (state().playQueue != plannedFromQueue) {
+            log("refillInfinitePlayQueue: queue changed while planning, discard stale plan")
+            return
         }
 
         if (plan == null || plan.addedSongs.isEmpty()) {

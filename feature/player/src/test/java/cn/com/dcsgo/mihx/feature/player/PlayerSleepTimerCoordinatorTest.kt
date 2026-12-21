@@ -2,8 +2,10 @@ package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.domain.model.SongSortMode
 import cn.com.dcsgo.mihx.domain.repository.PlayerSettingsRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -39,6 +41,10 @@ class PlayerSleepTimerCoordinatorTest {
         private val endAtMsFlow = MutableStateFlow(0L)
         private val playLastSongFlow = MutableStateFlow(false)
 
+        var combinedWrites = 0
+        var writeStarted: CompletableDeferred<Unit>? = null
+        var writeGate: CompletableDeferred<Unit>? = null
+
         override val sleepTimerEndAtMs: Flow<Long> = endAtMsFlow
         override val sleepTimerPlayLastSong: Flow<Boolean> = playLastSongFlow
         override suspend fun setSleepTimerEndAtMs(endAtMs: Long) {
@@ -48,6 +54,16 @@ class PlayerSleepTimerCoordinatorTest {
         override suspend fun setSleepTimerPlayLastSong(enabled: Boolean) {
             playLastSong = enabled
             playLastSongFlow.value = enabled
+        }
+        override suspend fun setSleepTimer(endAtMs: Long, playLastSong: Boolean) {
+            combinedWrites++
+            writeStarted?.complete(Unit)
+            writeStarted = null
+            val gate = writeGate
+            writeGate = null
+            gate?.await()
+            setSleepTimerEndAtMs(endAtMs)
+            setSleepTimerPlayLastSong(playLastSong)
         }
 
         override val themeMode: Flow<cn.com.dcsgo.mihx.core.model.ThemeMode> = emptyFlow()
@@ -159,6 +175,33 @@ class PlayerSleepTimerCoordinatorTest {
         assertTrue(paused)
         assertFalse(state.isSleepTimerActive)
         assertEquals(true, narrowReset)
+        scope.cancel()
+    }
+
+    @Test
+    fun cancelWinsWhenPreviousStartIsSuspendedDuringPersistence() {
+        val coordinator = coordinator()
+        val firstWriteStarted = CompletableDeferred<Unit>()
+        val releaseFirstWrite = CompletableDeferred<Unit>()
+        settings.writeStarted = firstWriteStarted
+        settings.writeGate = releaseFirstWrite
+
+        val startJob = scope.async {
+            coordinator.start(durationMinutes = 5, playLastSong = true)
+        }
+        runBlocking { firstWriteStarted.await() }
+        val cancelJob = scope.async { coordinator.cancel() }
+        releaseFirstWrite.complete(Unit)
+        runBlocking {
+            startJob.await()
+            cancelJob.await()
+        }
+
+        assertEquals(2, settings.combinedWrites)
+        assertEquals(0L, settings.endAtMs)
+        assertFalse(settings.playLastSong)
+        assertFalse(state.isSleepTimerActive)
+        assertEquals(0L, state.sleepTimerEndAtMs)
         scope.cancel()
     }
 

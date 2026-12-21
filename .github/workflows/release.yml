@@ -1,7 +1,6 @@
 name: Release Build
 
 # push v* tag 自动构建签名 release APK 并发布 GitHub Release。
-# Gitee Release 由 Hermes 在 CI 完成后手动同步(上传超时且耗时>构建, 2026-10-03 用户定)。
 on:
   push:
     tags:
@@ -9,20 +8,25 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "要构建的 tag（如 v3.7.0）"
+        description: "要构建的既有 tag（如 v3.7.0）"
         required: true
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  # M-6（评审 2026-10-15）：发版前先跑完整校验（单测 + spotless + 架构校验），失败则不构建不发布。
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,6 +34,10 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           fetch-tags: true
+
+      - name: Resolve checked commit
+        id: resolve
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
@@ -41,8 +49,6 @@ jobs:
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
 
       - name: Run check (test + spotlessCheck + verifyProductArchitecture + androidTest compile)
-        # assembleDebugAndroidTest：仅编译仪器测试源集（无需设备），防止 UI 签名漂移漏检（2026-10-15）
-        # :buildSrc:test：verifyProductArchitecture 规则本体的单测（m-10）
         run: ./gradlew check :app:assembleDebugAndroidTest :buildSrc:test --no-daemon --stacktrace
 
   build-release:
@@ -51,7 +57,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Validate tag format
-        # tag 经 env 注入（M-6）：避免 run: 内直接插值 ${{ inputs.tag }} 形成 shell 注入面
         env:
           TAG_INPUT: ${{ inputs.tag || github.ref_name }}
         run: |
@@ -61,10 +66,10 @@ jobs:
             exit 1
           fi
 
-      - name: Check out repository
+      - name: Check out the checked commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.check.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
 
@@ -77,7 +82,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
-          packages: platform-tools
+          packages: platform-tools, build-tools;36.0.0
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
@@ -89,7 +94,6 @@ jobs:
         run: |
           mkdir -p key
           echo "$KEYSTORE_B64" | base64 -d > key/mihx
-          # 校验 keystore 完整性（能列出 alias 即有效）；密码经 env 间接注入，避免进进程参数
           keytool -list -keystore key/mihx -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1 \
             || { echo "::error::keystore 无效或密码错误"; exit 1; }
 
@@ -106,22 +110,59 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
-      - name: Determine version
+      - name: Determine and validate version at the pinned commit
         id: version
         env:
           TAG_INPUT: ${{ inputs.tag || github.ref_name }}
+          PINNED_SHA: ${{ needs.check.outputs.sha }}
         run: |
+          set -euo pipefail
           TAG="${TAG_INPUT:-$GITHUB_REF_NAME}"
+          test "$(git rev-parse HEAD)" = "$PINNED_SHA"
+          VERSION_NAME="$(./gradlew -q :app:printReleaseVersionName --no-daemon)"
+          VERSION_CODE="$(./gradlew -q :app:printReleaseVersionCode --no-daemon)"
+          if [[ -z "$VERSION_NAME" || ! "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Gradle 返回了无效版本值"
+            exit 1
+          fi
+          if [ "$TAG" != "v$VERSION_NAME" ]; then
+            echo "::error::tag $TAG 与 versionName $VERSION_NAME 不一致"
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "apk=melody-heart-${TAG}-arm64.apk" >> "$GITHUB_OUTPUT"
+          echo "versionName=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Verify APK signature
+      - name: Verify final APK metadata and signature
+        env:
+          EXPECTED_VERSION_NAME: ${{ steps.version.outputs.versionName }}
+          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.versionCode }}
+          EXPECTED_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
-          $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs "$APK" | head -4
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$AAPT2"
+          test -x "$APKSIGNER"
+          ACTUAL_VERSION_NAME="$(python3 tools/release_verify.py apk-field \
+            --aapt2 "$AAPT2" --apk "$APK" --field versionName)"
+          ACTUAL_VERSION_CODE="$(python3 tools/release_verify.py apk-field \
+            --aapt2 "$AAPT2" --apk "$APK" --field versionCode)"
+          if [ "$ACTUAL_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]; then
+            echo "::error::APK versionName $ACTUAL_VERSION_NAME != $EXPECTED_VERSION_NAME"
+            exit 1
+          fi
+          if [ "$ACTUAL_VERSION_CODE" != "$EXPECTED_VERSION_CODE" ]; then
+            echo "::error::APK versionCode $ACTUAL_VERSION_CODE != $EXPECTED_VERSION_CODE"
+            exit 1
+          fi
+          python3 tools/release_verify.py certificate --apksigner "$APKSIGNER" \
+            --apk "$APK" --expected-sha256 "$EXPECTED_CERT_SHA256"
           ls -lh "$APK"
 
       - name: Rename APK
@@ -135,14 +176,15 @@ jobs:
           retention-days: 14
 
       - name: Create/Update GitHub Release with APK
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINNED_SHA: ${{ needs.check.outputs.sha }}
         run: |
+          set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
           APK="${{ steps.version.outputs.apk }}"
-          # 确保 annotated tag 对象在本地(dispatch 时 actions/checkout 可能未拉全 tag), 便于 --notes-from-tag 读取其 message
-          git fetch origin "refs/tags/$TAG:refs/tags/$TAG" --depth 1 --force 2>/dev/null || true
+          git fetch origin "refs/tags/$TAG:refs/tags/$TAG" --depth 1 --force
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$PINNED_SHA"
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "$TAG" --notes-from-tag
-          gh release upload "$TAG" "$APK" --clobber
+          gh release upload "$TAG" "$APK"

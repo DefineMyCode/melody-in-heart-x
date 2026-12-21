@@ -73,6 +73,10 @@ fun Modifier.locateHighlightFlash(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             )
+        } else {
+            // 定位目标切换时，上一个目标的动画值必须复位——否则它的动画协程被取消，
+            // 动画值冻结在中间，高亮永远消不下去（R-78）。
+            animatable.snapTo(0f)
         }
     }
 

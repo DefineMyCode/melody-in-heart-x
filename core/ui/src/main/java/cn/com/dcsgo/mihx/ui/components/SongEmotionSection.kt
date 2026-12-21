@@ -91,25 +91,51 @@ private val REF_LINE_DASH = androidx.compose.ui.graphics.PathEffect.dashPathEffe
 fun SongEmotionSection(
     emotion: SongEmotion?,
 ) {
+    // 保存走 suspend 控制器(仓库桥在 Default 线程执行), 用组合作用域拉起
+    val scope = rememberCoroutineScope()
+    var showCalibrate by remember { mutableStateOf(false) }
+    // 校准入口（"不像？标记"）由宿主提供；没有宿主时只展示词条，不提供标记能力
+    val controller = LocalEmotionCorrectionController.current
+    // 保存成功后本地覆盖展示(对话框内立即可见), 下次打开从库重载
+    var overrideEmotion by remember(emotion) { mutableStateOf<SongEmotion?>(null) }
+    // 短曲线分支用（可能为 null）；主分支在 emotion==null 早退后另取一个非空版本
+    val shownCandidate = overrideEmotion ?: emotion
+
     // 2026-09-04: user-only 行(分析失败歌曲的手动标记, 曲线为空但有 userTags)
     // 不再 early-return——显示词条列表 + 标记按钮, 仅曲线图部分以占位文案替代
-    if (emotion != null && emotion.curve.size < 2) {
+    //
+    // 评审 2026-12-21 · R-79：短曲线/user-only 分支**只隐藏曲线图，不隐藏校准入口**。
+    // 原先这里直接 return，共享详情里既看不到也点不到「不像？标记」。
+    if (shownCandidate != null && shownCandidate.curve.size < 2) {
+        val shown = shownCandidate
+        val shortTags = remember(shown) { emotionTagsOf(shown) }
         Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "情绪",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "情绪",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (controller != null) {
+                    TextButton(onClick = { showCalibrate = true }) {
+                        Text(
+                            text = if (shown.userTags.isNotEmpty()) "修改" else "不像？标记",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(4.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                emotionTagsOf(emotion).forEach { t ->
+                shortTags.forEach { t ->
                     AssistChip(
                         onClick = {},
                         label = { Text(t, style = MaterialTheme.typography.labelMedium) },
                     )
                 }
             }
-            if (emotion.userTags.isNotEmpty()) {
+            if (shown.userTags.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "已由你标记（自动分析失败，词条以你的标记为准）",
@@ -117,6 +143,32 @@ fun SongEmotionSection(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+        }
+        if (showCalibrate && controller != null) {
+            EmotionCalibrateDialog(
+                initial = shortTags.toSet(),
+                originals = shortTags,
+                hasUserTags = shown.userCorrected,
+                onDismiss = { showCalibrate = false },
+                onConfirm = { words ->
+                    scope.launch {
+                        if (controller.save(shown.songId, words)) {
+                            val edited = isUserCorrection(modelTagsOf(shown), words)
+                            overrideEmotion = if (words.isEmpty()) {
+                                shown.copy(
+                                    userTags = emptyList(),
+                                    userValence = null,
+                                    userArousal = null,
+                                    userTagsEdited = null,
+                                )
+                            } else {
+                                shown.copy(userTags = words.toList(), userTagsEdited = edited)
+                            }
+                        }
+                        showCalibrate = false
+                    }
+                },
+            )
         }
         return
     }
@@ -130,16 +182,11 @@ fun SongEmotionSection(
         return
     }
     val scheme = MaterialTheme.colorScheme
-    // m-11（评审 2026-10-15）：曲线配色改由主题派生（V=primary, A=tertiary），
+    // m-11（评审 2026-10-15）：曲线配色改由主题派生(V=primary, A=tertiary)，
     // 不再硬编码绕开主题——换肤/换主题色时曲线保持一致的可辨识度
     val vColor = scheme.primary
     val aColor = scheme.tertiary
-    // 保存走 suspend 控制器(仓库桥在 Default 线程执行), 用组合作用域拉起
-    val scope = rememberCoroutineScope()
-    var showCalibrate by remember { mutableStateOf(false) }
-    // 保存成功后本地覆盖展示(对话框内立即可见), 下次打开从库重载
-    val controller = LocalEmotionCorrectionController.current
-    var overrideEmotion by remember(emotion) { mutableStateOf<SongEmotion?>(null) }
+    // emotion 已判空，这里必然有值；override 优先（本地保存后立即生效）
     val shown = overrideEmotion ?: emotion
     // 评审 2026-10-27 · M-11：**只投票一次**。
     // 原先词条、词条占比、把握档位分别调 emotionTagsOf / emotionTagRatiosOf /

@@ -79,6 +79,32 @@ class ControllerWindowSynchronizerTest {
     }
 
     @Test
+    fun nonForcedPlanUsesRequestedDuplicateOccurrence() {
+        val synchronizer = testSynchronizer(previousCount = 1, nextCount = 3)
+        val queue = PlayQueue().setQueue(songs(1, 2, 2, 3), startIndex = 1)
+        synchronizer.planControllerQueue(queue, force = true)
+
+        val reusedPlan = synchronizer.planControllerQueue(queue.withCurrentIndex(2), force = false)
+
+        assertEquals(listOf(1, 2, 2, 3), reusedPlan?.songs?.map { it.id })
+        assertEquals(2, reusedPlan?.startIndex)
+        assertEquals(listOf(0, 1, 2, 3), reusedPlan?.sourceQueueIndices)
+    }
+
+    @Test
+    fun duplicateOccurrenceOutsideWindowTriggersReplan() {
+        val synchronizer = testSynchronizer(previousCount = 0, nextCount = 1)
+        val queue = PlayQueue().setQueue(songs(2, 1, 2, 3), startIndex = 0)
+        synchronizer.planControllerQueue(queue, force = true)
+
+        val plan = synchronizer.planControllerQueue(queue.withCurrentIndex(2), force = false)
+
+        assertEquals(listOf(2, 3), plan?.songs?.map { it.id })
+        assertEquals(listOf(2, 3), plan?.sourceQueueIndices)
+        assertEquals(0, plan?.startIndex)
+    }
+
+    @Test
     fun forcedPlanAfterAddNextInvalidatesWindow() {
         val synchronizer = testSynchronizer(previousCount = 1, nextCount = 2)
         val queue = PlayQueue()

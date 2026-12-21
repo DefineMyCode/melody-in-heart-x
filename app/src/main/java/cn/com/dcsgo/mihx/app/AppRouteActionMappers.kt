@@ -34,8 +34,9 @@ internal fun playlistRouteActions(
     },
     // 点击本地音乐中的歌曲：清空队列，只播放这一首
     onLocalSongClick = { song ->
-        playerViewModel.playWith(song, SongPlaybackStrategy.single())
+        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
         playlistResumeViewModel.switchSource(null, playerViewModel.uiState.value.currentSong?.id)
+        playerViewModel.playWith(song, SongPlaybackStrategy.single())
     },
     onArtistClick = { artistName -> navController.navigate(AppRoutes.artistDetail(artistName)) },
     onAlbumClick = { albumName ->
@@ -108,8 +109,9 @@ internal fun playStatsRouteActions(
     onBack = navController::navigateUp,
     // 点击统计页歌曲：队列只包含被点击的这一首，不返回上一页
     onSongClick = { song ->
-        playerViewModel.playWith(song, SongPlaybackStrategy.single())
+        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
         playlistResumeViewModel.switchSource(null, playerViewModel.uiState.value.currentSong?.id)
+        playerViewModel.playWith(song, SongPlaybackStrategy.single())
         // 点击歌曲后停留在当前页，不返回上一页
     },
 )
@@ -122,8 +124,9 @@ internal fun playbackStatsRouteActions(
     onBack = navController::navigateUp,
     // 点击统计总览预览歌曲：队列只包含被点击的这一首，不返回上一页
     onSongClick = { song ->
-        playerViewModel.playWith(song, SongPlaybackStrategy.single())
+        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
         playlistResumeViewModel.switchSource(null, playerViewModel.uiState.value.currentSong?.id)
+        playerViewModel.playWith(song, SongPlaybackStrategy.single())
         // 点击歌曲后停留在当前页，不返回上一页
     },
     onOpenPlayCounts = { navController.navigate(AppRoutes.RAW_PLAY_STATS) },
@@ -141,8 +144,9 @@ internal fun songTopListRouteActions(
     onBack = navController::navigateUp,
     // 点击TOP榜歌曲：把当前时间段（周/月）的整个榜单入队，从被点击歌曲开始播放，不返回上一页
     onSongClick = { song, topSongs ->
-        playerViewModel.playWith(song, SongPlaybackStrategy.scope(topSongs))
+        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
         playlistResumeViewModel.switchSource(null, playerViewModel.uiState.value.currentSong?.id)
+        playerViewModel.playWith(song, SongPlaybackStrategy.scope(topSongs))
         // 点击歌曲后停留在当前页，不返回上一页
     },
 )

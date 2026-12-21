@@ -28,6 +28,23 @@ class AudioQualityTierTest {
     }
 
     @Test
+    fun `alac m4a uses audio codec for score and badge`() {
+        val song = Song(
+            id = 3,
+            title = "ALAC m4a",
+            artist = "Artist",
+            sampleRate = 44_100,
+            bitDepth = 16,
+            bitRateKbps = 900,
+            audioCodec = "audio/alac",
+        )
+
+        assertTrue(AudioQualityTier.isLossless(song.audioCodec))
+        assertEquals(AudioQualityTier.LOSSLESS, song.qualityTier)
+        assertEquals("无损", song.qualityLabel)
+    }
+
+    @Test
     fun `unknown specs stay unknown`() {
         assertEquals(AudioQualityTier.UNKNOWN, AudioQualityTier.classify("", 0, 0, 0))
         assertEquals(AudioQualityTier.UNKNOWN, AudioQualityTier.classify("audio/mpeg", 0, 0, 0))

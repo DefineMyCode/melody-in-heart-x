@@ -7,8 +7,8 @@ class PlayerStartupFacade(
     private val listenForSongChanges: () -> Unit,
     private val restorePlaybackState: () -> Unit,
 ) {
-    fun start() {
-        startService()
+    fun start(requestServiceStart: Boolean = true) {
+        if (requestServiceStart) startService()
         connectMediaController()
         loadInitialData {
             restorePlaybackState()

@@ -6,6 +6,7 @@ import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.domain.playback.PlaybackStateStorage
 import cn.com.dcsgo.mihx.domain.playback.PlaybackStateStorageFactory
 import cn.com.dcsgo.mihx.domain.playback.RestoredPlaybackState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -158,6 +159,53 @@ class PlayerPersistenceGraphTest {
     }
 
     @Test
+    fun fullRestoreSkipsSnapshotWhenQueueIsReplacedDuringRead() = runBlocking {
+        val allSongs = songs(1, 2, 3)
+        state = state.copy(songs = allSongs, playQueue = PlayQueue().setQueue(allSongs, startIndex = 0))
+        createGraph()
+        graph.savePlaybackState(positionMs = 123L)
+        state = state.copy(playQueue = PlayQueue(), currentSong = null)
+        val gate = CompletableDeferred<Unit>()
+        store.restoreGate = gate
+
+        graph.onControllerReady()
+        graph.restorePlaybackState()
+        store.restoreStarted.await()
+        graph.onQueueSessionChanged()
+        val replacement = PlayQueue().setQueue(songs(9), startIndex = 0)
+        state = state.copy(playQueue = replacement, currentSong = replacement.currentSong)
+        gate.complete(Unit)
+
+        assertEquals(listOf(9), state.playQueue.songs.map { it.id })
+        assertEquals(9, state.currentSong?.id)
+        assertNull(preparedQueue)
+        assertTrue(logs.any { it.contains("queue session changed") })
+    }
+
+    @Test
+    fun liveRestoreSkipsSnapshotWhenQueueIsClearedDuringRead() = runBlocking {
+        val allSongs = songs(1, 2)
+        liveSession = true
+        state = state.copy(songs = allSongs, playQueue = PlayQueue().setQueue(allSongs, startIndex = 0))
+        createGraph()
+        graph.savePlaybackState(positionMs = 123L)
+        val gate = CompletableDeferred<Unit>()
+        store.restoreGate = gate
+
+        graph.onControllerReady()
+        graph.restorePlaybackState()
+        store.restoreStarted.await()
+        graph.onQueueSessionChanged()
+        state = state.copy(playQueue = PlayQueue(), currentSong = null, isPlaying = false)
+        gate.complete(Unit)
+
+        assertTrue(state.playQueue.isEmpty)
+        assertEquals(null, state.currentSong)
+        assertNull(preparedQueue)
+        assertTrue(logs.any { it.contains("queue session changed") })
+    }
+
+    @Test
     fun noSnapshotDoesNotApplyAnything() = runBlocking {
         val allSongs = songs(1, 2, 3)
         state = state.copy(songs = allSongs)
@@ -217,6 +265,10 @@ class PlayerPersistenceGraphTest {
 
     private class InMemoryPlaybackStateStorage : PlaybackStateStorage {
         private var saved: SavedPlaybackState? = null
+        val restoreStarted = CompletableDeferred<Unit>()
+        val saveStarted = CompletableDeferred<Unit>()
+        var restoreGate: CompletableDeferred<Unit>? = null
+        var saveGate: CompletableDeferred<Unit>? = null
 
         override suspend fun save(
             queue: PlayQueue,
@@ -276,6 +328,8 @@ class PlayerPersistenceGraphTest {
         }
 
         override suspend fun restore(allSongs: List<Song>): RestoredPlaybackState? {
+            restoreStarted.complete(Unit)
+            restoreGate?.await()
             val snapshot = saved ?: return null
             val availableSongs = allSongs.associateBy { it.id }
             val queueSongs = snapshot.queue.songs.mapNotNull { availableSongs[it.id] }

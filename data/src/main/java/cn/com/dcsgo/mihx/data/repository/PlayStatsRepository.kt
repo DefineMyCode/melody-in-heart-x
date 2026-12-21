@@ -1,6 +1,8 @@
 package cn.com.dcsgo.mihx.data.repository
 
+import androidx.room.withTransaction
 import cn.com.dcsgo.mihx.core.common.AppLog
+import cn.com.dcsgo.mihx.data.local.MelodyDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlayStatsEntity
@@ -36,6 +38,7 @@ private const val TAG = "PlayStatsRepository"
 class PlayStatsRepository(
     private val melodyDao: MelodyDao,
     private val listeningFootprintRepository: ListeningFootprintRepository? = null,
+    private val database: MelodyDatabase? = null,
 ) : cn.com.dcsgo.mihx.domain.repository.PlayStatsRepository {
 
     /** 获取指定歌曲的播放次数 */
@@ -126,24 +129,46 @@ class PlayStatsRepository(
         isEffectivePlay: Boolean,
     ) {
         withContext(Dispatchers.IO) {
-            melodyDao.insertPlaybackEvent(
-                PlaybackEventEntity(
-                    songId = songId,
-                    startedAtMs = startedAtMs,
-                    durationMs = durationMs.coerceAtLeast(0L),
-                    isEffectivePlay = isEffectivePlay,
-                ),
-            )
-            // 听歌足迹全局累计：仅在已初始化（存在 lifetime 行）时增量累加。
-            // 未初始化时由 ListeningFootprintRepository 首次用全量 events 求和，
-            // 若这里也累加会导致重复计数。
-            if (melodyDao.listeningLifetime() != null) {
-                melodyDao.addListeningLifetime(durationMs.coerceAtLeast(0L))
+            if (database == null) {
+                recordPlaybackSessionInternal(songId, startedAtMs, durationMs, isEffectivePlay)
+            } else {
+                database.withTransaction {
+                    recordPlaybackSessionInternal(songId, startedAtMs, durationMs, isEffectivePlay)
+                }
             }
-            // 每次播放结算也顺手做一次听歌足迹到期结算补齐：
-            // 这样只要正常听歌就会自动把跨年 / 12-20 后的年度数据冻结入年表，
-            // 不再依赖用户主动打开听歌足迹页（避免明细过期被清后永久丢失）。
-            runCatching { listeningFootprintRepository?.ensureUpToDate() }
+        }
+    }
+
+    private suspend fun recordPlaybackSessionInternal(
+        songId: Int,
+        startedAtMs: Long,
+        durationMs: Long,
+        isEffectivePlay: Boolean,
+    ) {
+        val safeDurationMs = durationMs.coerceAtLeast(0L)
+        melodyDao.insertPlaybackEvent(
+            PlaybackEventEntity(
+                songId = songId,
+                startedAtMs = startedAtMs,
+                durationMs = safeDurationMs,
+                isEffectivePlay = isEffectivePlay,
+            ),
+        )
+        // 听歌足迹全局累计：仅在已初始化（存在 lifetime 行）时增量累加。
+        // 未初始化时由 ListeningFootprintRepository 首次用全量 events 求和，
+        // 若这里也累加会导致重复计数。生产路径中，本判断与首次求和同处一个事务。
+        if (melodyDao.listeningLifetime() != null) {
+            melodyDao.addListeningLifetime(safeDurationMs)
+        }
+        // 具体生产仓库直接复用外层事务；领域 fake 保留原接口兼容路径。
+        // 异常（尤其 CancellationException）必须向上传播，让 withTransaction 完整回滚。
+        val footprintRepository = listeningFootprintRepository
+        if (database != null &&
+            footprintRepository is cn.com.dcsgo.mihx.data.repository.ListeningFootprintRepository
+        ) {
+            footprintRepository.ensureUpToDateInTransaction()
+        } else {
+            footprintRepository?.ensureUpToDate()
         }
     }
 

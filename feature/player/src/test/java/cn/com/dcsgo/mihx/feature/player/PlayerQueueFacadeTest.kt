@@ -16,6 +16,7 @@ class PlayerQueueFacadeTest {
     private var clearedController = false
     private var clearedPlaybackState = false
     private var savedPlaybackState = false
+    private var queueSessionChanges = 0
     private val logs = mutableListOf<String>()
     private val facade = PlayerQueueFacade(
         state = { state },
@@ -32,6 +33,7 @@ class PlayerQueueFacadeTest {
         clearPlaybackState = { clearedPlaybackState = true },
         savePlaybackState = { savedPlaybackState = true },
         log = { logs += it },
+        onQueueSessionChanged = { queueSessionChanges++ },
     )
 
     @Test
@@ -81,6 +83,45 @@ class PlayerQueueFacadeTest {
     }
 
     @Test
+    fun removeFromPlayQueueRemovesEveryDuplicateAndStartsNextSurvivor() {
+        state = PlayerUiState(playQueue = PlayQueue().setQueue(songs(1, 2, 2, 3), startIndex = 2))
+
+        facade.removeFromPlayQueue(songId = 2)
+
+        assertEquals(listOf(1, 3), state.playQueue.songs.map { it.id })
+        assertEquals(1, state.playQueue.currentIndex)
+        assertEquals(1, playedIndex)
+        assertEquals(listOf(1, 3), playedQueue?.songs?.map { it.id })
+    }
+
+    @Test
+    fun removeSongsFromPlayQueueAppliesOneConsistentSnapshot() {
+        val queue = PlayQueue().setQueue(songs(1, 2, 2, 3, 4), startIndex = 2)
+        state = PlayerUiState(
+            playQueue = queue,
+            currentSong = song(2),
+            isPlaying = true,
+            currentPositionMs = 42L,
+            durationMs = 100L,
+            isInfinitePlay = true,
+            infinitePlayedSongIds = setOf(1, 2, 4, 9),
+        )
+
+        facade.removeSongsFromPlayQueue(listOf(2, 4))
+
+        assertEquals(listOf(1, 3), state.playQueue.songs.map { it.id })
+        assertEquals(3, state.currentSong?.id)
+        assertFalse(state.isPlaying)
+        assertEquals(0L, state.currentPositionMs)
+        assertEquals(0L, state.durationMs)
+        assertEquals(setOf(1, 9), state.infinitePlayedSongIds)
+        assertEquals(listOf(1, 3), playedQueue?.songs?.map { it.id })
+        assertEquals(1, playedIndex)
+        assertEquals(1, queueSessionChanges)
+        assertTrue(savedPlaybackState)
+    }
+
+    @Test
     fun removeFromPlayQueueAtRemovesOnlyRequestedDuplicate() {
         state = PlayerUiState(playQueue = PlayQueue().setQueue(songs(1, 2, 2, 3), startIndex = 2))
 
@@ -89,6 +130,14 @@ class PlayerQueueFacadeTest {
         assertEquals(listOf(1, 2, 3), state.playQueue.songs.map { it.id })
         assertEquals(1, state.playQueue.currentIndex)
         assertEquals(listOf(1, 2, 3), syncedQueue?.songs?.map { it.id })
+    }
+
+    @Test
+    fun replaceAndClearQueueInvalidatePendingRestore() {
+        facade.setPlayQueue(songs(1), startIndex = 0)
+        facade.clearPlayQueue()
+
+        assertEquals(2, queueSessionChanges)
     }
 
     @Test

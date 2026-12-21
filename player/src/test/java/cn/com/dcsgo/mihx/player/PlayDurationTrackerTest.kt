@@ -3,6 +3,8 @@ package cn.com.dcsgo.mihx.player
 import cn.com.dcsgo.mihx.domain.repository.PlayStatsRepository
 import cn.com.dcsgo.mihx.domain.repository.QuickSkipRepository
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -21,7 +23,7 @@ class PlayDurationTrackerTest {
 
     @Test
     fun switchingSongsDoesNotAccumulateTrackingLoops() = runBlocking {
-        val tracker = PlayDurationTracker(FakePlayStatsRepository(), FakeQuickSkipRepository(), updateIntervalMs = 10)
+        val tracker = PlayDurationTracker(FakePlayStatsRepository(), FakeQuickSkipRepository(), updateIntervalMs = 10, monotonicNowMs = ::realtimeMs)
 
         // 连续切歌 5 次：切歌间隔 25ms 与 tick 间隔 10ms 刻意不对齐，
         // 保证旧循环醒来时必然落在新会话（isTracking 已被新循环拉回 true）→ 稳定复现泄漏
@@ -49,7 +51,7 @@ class PlayDurationTrackerTest {
 
     @Test
     fun playbackAccumulatesElapsedRealTimeWhilePlaying() = runBlocking {
-        val tracker = PlayDurationTracker(FakePlayStatsRepository(), FakeQuickSkipRepository(), updateIntervalMs = 10)
+        val tracker = PlayDurationTracker(FakePlayStatsRepository(), FakeQuickSkipRepository(), updateIntervalMs = 10, monotonicNowMs = ::realtimeMs)
         try {
             tracker.startPlayback(songId = 1, durationMs = 60_000, initialPlayedMs = 0)
             delay(200)
@@ -65,7 +67,7 @@ class PlayDurationTrackerTest {
     @Test
     fun stopPlaybackSettlesRawPlayCountOncePerSession() = runBlocking {
         val stats = FakePlayStatsRepository()
-        val tracker = PlayDurationTracker(stats, FakeQuickSkipRepository(), updateIntervalMs = 10)
+        val tracker = PlayDurationTracker(stats, FakeQuickSkipRepository(), updateIntervalMs = 10, monotonicNowMs = ::realtimeMs)
         tracker.startPlayback(songId = 7, durationMs = 60_000, initialPlayedMs = 0)
         delay(30)
         tracker.stopPlayback()
@@ -85,7 +87,7 @@ class PlayDurationTrackerTest {
     @Test
     fun releaseFlushesFinalSettlementBeforeCancellingScope() = runBlocking {
         val stats = FakePlayStatsRepository()
-        val tracker = PlayDurationTracker(stats, FakeQuickSkipRepository(), updateIntervalMs = 10)
+        val tracker = PlayDurationTracker(stats, FakeQuickSkipRepository(), updateIntervalMs = 10, monotonicNowMs = ::realtimeMs)
 
         tracker.startPlayback(songId = 1, durationMs = 60_000, initialPlayedMs = 0)
         // 确认计时循环已启动并累计到非零时长
@@ -118,12 +120,69 @@ class PlayDurationTrackerTest {
             tracker.activeTrackingLoops.get(),
         )
     }
+
+    @Test
+    fun pauseAndStopUseMonotonicIntervalsButWallClockForCalendar() = runBlocking {
+        var monotonicMs = 1_000L
+        var wallClockMs = 1_000_000_000L
+        val stats = FakePlayStatsRepository()
+        val tracker = PlayDurationTracker(
+            stats,
+            FakeQuickSkipRepository(),
+            updateIntervalMs = 60_000,
+            monotonicNowMs = { monotonicMs },
+            wallClockNowMs = { wallClockMs },
+        )
+
+        tracker.startPlayback(songId = 1, durationMs = 60_000, initialPlayedMs = 0)
+        monotonicMs += 100L
+        wallClockMs += 86_400_000L
+        tracker.pausePlayback()
+        assertEquals(100L, tracker.getCurrentPlayDuration())
+
+        tracker.resumePlayback()
+        monotonicMs += 50L
+        wallClockMs -= 172_800_000L
+        tracker.stopPlayback()
+        withTimeout(2_000) {
+            while (stats.settledSessions.isEmpty()) delay(10)
+        }
+        assertEquals(150L, stats.settledSessions.first().second)
+        assertEquals(wallClockMs - 150L, stats.startedAtBySong[1])
+    }
+
+    @Test
+    fun seekingFlushesLastTickAndExcludesDraggingTime() {
+        var monotonicMs = 5_000L
+        val tracker = PlayDurationTracker(
+            FakePlayStatsRepository(),
+            FakeQuickSkipRepository(),
+            updateIntervalMs = 60_000,
+            monotonicNowMs = { monotonicMs },
+        )
+
+        tracker.startPlayback(songId = 1, durationMs = 60_000, initialPlayedMs = 0)
+        monotonicMs += 80L
+        tracker.startSeeking()
+        assertEquals(80L, tracker.getCurrentPlayDuration())
+
+        monotonicMs += 200L
+        assertEquals(80L, tracker.getCurrentPlayDuration())
+        tracker.endSeeking()
+        monotonicMs += 40L
+        tracker.pausePlayback()
+        assertEquals(120L, tracker.getCurrentPlayDuration())
+        tracker.stopPlayback()
+    }
 }
+
+private fun realtimeMs(): Long = System.nanoTime() / 1_000_000L
 
 /** 只统计调用、不落盘的假仓库（计时逻辑测试不依赖存储） */
 private class FakePlayStatsRepository : PlayStatsRepository {
     val rawIncrements = mutableMapOf<Int, Int>()
     val settledSessions = mutableListOf<Triple<Int, Long, Boolean>>()
+    val startedAtBySong = mutableMapOf<Int, Long>()
 
     override suspend fun getCounts(songIds: List<Int>): Map<Int, Int> = emptyMap()
     override suspend fun getRawPlayCounts(songIds: List<Int>): Map<Int, Int> = emptyMap()
@@ -143,12 +202,14 @@ private class FakePlayStatsRepository : PlayStatsRepository {
         isEffectivePlay: Boolean,
     ) {
         settledSessions += Triple(songId, durationMs, isEffectivePlay)
+        startedAtBySong[songId] = startedAtMs
     }
     override suspend fun playbackStatsSnapshot() = throw UnsupportedOperationException()
 }
 
 private class FakeQuickSkipRepository : QuickSkipRepository {
     override suspend fun getSongIds(): Set<Int> = emptySet()
+    override fun observeSongIds(): Flow<Set<Int>> = flowOf(emptySet())
     override suspend fun add(songId: Int): Boolean = false
     override suspend fun remove(songId: Int): Boolean = false
     override suspend fun contains(songId: Int): Boolean = false

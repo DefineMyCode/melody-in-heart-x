@@ -81,16 +81,14 @@ class RoomMusicLibraryDataSource(
     }
 
     suspend fun persistSongs(songs: List<Song>, importedAt: Long) {
-        dao.replaceSongs(
+        // 歌曲、目录、播放事件保留清理和 ID 高水位必须同属一个 MelodyDatabase 事务。
+        // 任一后续步骤失败时，不能把已经替换的歌曲或目录留在半成品状态。
+        dao.persistLibrarySongs(
             songs = songs.map { it.toEntity(importedAt) },
             overrides = songs.mapNotNull { it.toOverrideEntity(importedAt) },
+            catalogSongs = songs,
+            playbackEventRetentionBefore = playbackEventRetentionCutoff(),
         )
-        dao.syncLibraryCatalog(songs)
-        // 评审 2026-10-27 · M-6：播放事件保留策略。
-        // playback_events 是纯追加表，全项目原本**没有任何清理逻辑**，会随应用
-        // 生命周期无限增长；而删歌/去重/文件校验时的「按 songId 清理」每次都要
-        // 扫这张表。这里在每次落盘（导入/对账）时顺手删掉超出保留期的事件。
-        dao.deletePlaybackEventsBefore(playbackEventRetentionCutoff())
     }
 
     suspend fun persistPlaylists(playlists: List<Playlist>, updatedAt: Long) {

@@ -101,10 +101,13 @@ object SkinShellResolver {
      * [UserSections.SKIN_SWITCHER] 渲染（视觉上是同一种样式切换卡）。
      */
     private fun resolveMyPageSectionOrder(skin: Skin): List<String> {
-        val sections = skin.pages[DefaultSkin.PAGE_ME]?.sections ?: return emptyList()
+        val sections = skin.pages[DefaultSkin.PAGE_ME]?.sections ?: return UserSections.DEFAULT_ORDER
         return sections.map { it.part }
             .map { if (it == SkinPartCatalog.CUSTOM_SKIN) UserSections.SKIN_SWITCHER else it }
             .filter(UserSections::isKnown)
+            // 描述里没有 pages.me、或分区 key 全不认识时回落默认顺序：
+            // 空列表会让「我的」页一个分区都不渲染（整页空白），不是可接受的降级。
+            .ifEmpty { UserSections.DEFAULT_ORDER }
     }
 
     /**
@@ -176,6 +179,7 @@ object DefaultShell {
         startRoute = AppRoutes.HOME,
         miniPlayer = true,
         playerEntry = PlayerEntry.TAB,
+        myPageSectionOrder = UserSections.DEFAULT_ORDER,
     )
 
     /** 供测试断言"描述解析出的外壳 == 内置外壳"（两条路径必须同结论）。 */

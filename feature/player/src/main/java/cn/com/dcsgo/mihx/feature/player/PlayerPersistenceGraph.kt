@@ -31,6 +31,8 @@ internal class PlayerPersistenceGraph(
     private val log: (String) -> Unit,
     /** 恢复可播判定（默认按 uri 非空）；测试可注入不依赖 android.net.Uri 的判据 */
     private val isPlayable: (Song) -> Boolean = { it.uri != null },
+    private val writeGuard: PlayerPersistenceWriteGuard = PlayerPersistenceWriteGuard.shared,
+    private val writerGeneration: Long = writeGuard.activate(),
 ) {
     /**
      * 持久化写入队列：**单消费者 + 无界通道**，保证写操作严格 FIFO。
@@ -68,9 +70,18 @@ internal class PlayerPersistenceGraph(
         }
     }
 
-    /** 把一次持久化写入排入 FIFO 队列（不阻塞调用线程）。 */
+    /**
+     * 把一次持久化写入排入 FIFO 队列（不阻塞调用线程）。
+     *
+     * 评审 2026-12-21 · R-26：命令**真正执行前**在写者锁内校验代际——
+     * 旧 Runtime 排队未落盘的写（切歌/暂停/退出时的最后一次保存）不得覆盖
+     * 新 Runtime 已经写入的状态。校验放在执行侧而非入队侧，是因为入队时
+     * 新 Runtime 可能尚未创建（那时旧写还是有效的）。
+     */
     private fun enqueuePersist(command: suspend () -> Unit) {
-        persistCommands.trySend(command)
+        persistCommands.trySend {
+            writeGuard.runIfCurrent(writerGeneration) { command() }
+        }
     }
 
     private val playbackStateStore by lazy {
@@ -113,7 +124,24 @@ internal class PlayerPersistenceGraph(
      * （可能来自 binder 线程的 [onControllerReady] 路径）读取。
      */
     @Volatile
-    private var pendingRestore: PlaybackRestoreResult? = null
+    private var pendingRestore: PendingPlaybackRestore? = null
+
+    private val queueSessionLock = Any()
+
+    @Volatile
+    private var queueSessionGeneration = 0L
+
+    private data class PendingPlaybackRestore(
+        val result: PlaybackRestoreResult,
+        val generation: Long,
+    )
+
+    /** 用户队列操作先于状态修改调用，使尚未应用的恢复快照立即失效。 */
+    fun onQueueSessionChanged() {
+        synchronized(queueSessionLock) {
+            queueSessionGeneration++
+        }
+    }
 
     fun savePlaybackStateAsync(positionMs: Long = currentPlaybackPositionMs()) {
         persistenceFacade.savePlaybackStateAsync(positionMs)
@@ -160,6 +188,7 @@ internal class PlayerPersistenceGraph(
     }
 
     fun restorePlaybackState() {
+        val restoreGeneration = synchronized(queueSessionLock) { queueSessionGeneration }
         // DataStore 读取/解码（内部 runBlocking）放 IO，启动路径不被阻塞。
         // 读取与 controller 连接并行：谁先完成都等另一方，再在 maybeApplyRestore 里
         // 依据 controller 真实状态做「完整恢复 or 仅恢复 UI 队列」的决策，消除竞态。
@@ -170,7 +199,7 @@ internal class PlayerPersistenceGraph(
                 .getOrNull()
             if (result != null) {
                 withContext(dispatchers.main) {
-                    pendingRestore = result
+                    pendingRestore = PendingPlaybackRestore(result, restoreGeneration)
                     maybeApplyRestore()
                 }
             }
@@ -179,20 +208,29 @@ internal class PlayerPersistenceGraph(
 
     private fun maybeApplyRestore() {
         if (!controllerReady) return
-        val result = pendingRestore ?: return
-        pendingRestore = null
+        if (pendingRestore == null) return
 
-        // controller 已连接，queueInfo 反映真实媒体项：非空即 live session。
-        // live session：快照只回填 UI 队列影子（controller 同步不填 songs，整个跳过会留空队列），
-        // 真实 currentSong/isPlaying/位置由 controller snapshot 同步；controller 队列绝不覆盖。
-        // 无 live session（冷启动/服务端空）：快照完整恢复（UI + 灌 controller，不自动播放）。
-        val live = hasLiveSession()
-        log(
-            "restorePlaybackState decision: liveSession=$live, snapshot=${result.queue.songs.size} songs, " +
-                "index=${result.queue.currentIndex}, mode=${result.queue.playMode.name}" +
-                if (live) " -> UI queue only" else " -> full restore"
-        )
-        persistenceFacade.applyRestoreResult(result, restoreController = !live)
+        synchronized(queueSessionLock) {
+            val pending = pendingRestore ?: return
+            if (pending.generation != queueSessionGeneration) {
+                pendingRestore = null
+                log("restorePlaybackState skipped: queue session changed")
+                return
+            }
+            pendingRestore = null
+            val result = pending.result
+
+            // controller 已连接，queueInfo 反映真实媒体项：非空即 live session。
+            // live session：快照只回填 UI 队列影子，真实播放状态由 controller snapshot 同步。
+            // 无 live session（冷启动/服务端空）：快照完整恢复（UI + 灌 controller，不自动播放）。
+            val live = hasLiveSession()
+            log(
+                "restorePlaybackState decision: liveSession=$live, snapshot=${result.queue.songs.size} songs, " +
+                    "index=${result.queue.currentIndex}, mode=${result.queue.playMode.name}" +
+                    if (live) " -> UI queue only" else " -> full restore"
+            )
+            persistenceFacade.applyRestoreResult(result, restoreController = !live)
+        }
     }
 
     fun onPlaybackPosition(positionMs: Long) {

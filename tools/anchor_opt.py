@@ -23,14 +23,17 @@ import io
 import json
 import math
 import os
-import sqlite3
 import sys
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from emotion_diag import AUTO_IDX, GROUPS, LOW_CONF, PRE_VA_ANCHORS  # noqa: E402
-from emotion_mirror import CURRENT_MODEL_VERSION, label_pattern  # noqa: E402
+from emotion_diag import (  # noqa: E402
+    AUTO_IDX, GROUPS, LOW_CONF, PRE_VA_ANCHORS, parse_curve_json,
+)
+from emotion_mirror import (  # noqa: E402
+    CURRENT_MODEL_VERSION, adjusted_curve, connect_readonly, model_version_filter,
+)
 
 NEW_MODEL = CURRENT_MODEL_VERSION
 MIN_SPACING = 0.25
@@ -90,30 +93,43 @@ def semantic_hard_ok(anchors):
 
 
 def load_windows(db, model_version=NEW_MODEL):
-    """→ (win_v, win_a, song_idx, n_songs, song_ids)"""
-    con = sqlite3.connect(db)
+    """→ 补偿后的 (win_v, win_a, song_idx, n_songs, song_ids)。"""
+    conn = connect_readonly(db)
     try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except Exception:
-        pass
-    rows = con.execute(
-        "SELECT songId, curveJson FROM song_emotions "
-        "WHERE windowsAnalyzed > 0 AND modelVersion LIKE ?", (label_pattern(model_version),)
-    ).fetchall()
-    con.close()
-    vs, as_, idx, ids = [], [], [], []
-    for i, (sid, cj) in enumerate(rows):
-        arr = json.loads(cj)
-        n = len(arr) // 2
-        if n < 2:
+        clause, params = model_version_filter(model_version)
+        rows = conn.execute(
+            "SELECT songId, curveJson, vocalScore FROM song_emotions "
+            "WHERE windowsAnalyzed > 0 AND " + clause,
+            params,
+        ).fetchall()
+    finally:
+        conn.close()
+    values_list, arousal_list, indices, song_ids = [], [], [], []
+    for song_id, curve_json, vocal_score in rows:
+        try:
+            raw_curve = parse_curve_json(curve_json)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("歌曲 %s 的曲线无效: %s" % (song_id, exc)) from exc
+        if not raw_curve:
             continue
-        v = np.array([arr[k * 2] for k in range(n)])
-        a = np.array([arr[k * 2 + 1] for k in range(n)])
-        ids.append(sid)
-        vs.append(v)
-        as_.append(a)
-        idx.append(np.full(n, i, dtype=np.int32))
-    return (np.concatenate(vs), np.concatenate(as_), np.concatenate(idx), len(ids), ids)
+        curve = adjusted_curve(raw_curve, vocal_score)
+        values = np.array([point[0] for point in curve], dtype=np.float64)
+        arousal = np.array([point[1] for point in curve], dtype=np.float64)
+        song_index = len(song_ids)
+        song_ids.append(song_id)
+        values_list.append(values)
+        arousal_list.append(arousal)
+        indices.append(np.full(len(values), song_index, dtype=np.int32))
+    if not values_list:
+        empty = np.array([], dtype=np.float64)
+        return empty, empty.copy(), np.array([], dtype=np.int32), 0, []
+    return (
+        np.concatenate(values_list),
+        np.concatenate(arousal_list),
+        np.concatenate(indices),
+        len(song_ids),
+        song_ids,
+    )
 
 
 def assign(wv, wa, av, aa):
@@ -258,6 +274,12 @@ def main():
     ap.add_argument("--tie-gap", type=float, default=TIE_GAP,
                     help="并列组在新坐标下的最大允许分离；0 = 用 tie_tol")
     args = ap.parse_args()
+    if args.iters <= 0:
+        ap.error("--iters 必须是正整数")
+    if not math.isfinite(args.order_tol) or args.order_tol < 0:
+        ap.error("--order-tol 必须是非负有限数")
+    if not math.isfinite(args.tie_gap) or args.tie_gap < 0:
+        ap.error("--tie-gap 必须是非负有限数")
 
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -266,6 +288,9 @@ def main():
 
     wv, wa, sidx, nsongs, ids = load_windows(args.db)
     print(f"窗口 {len(wv)} 个 / {nsongs} 首（modelVersion={NEW_MODEL}）")
+    if nsongs == 0:
+        print("没有匹配的有效窗口，无法优化。")
+        return 1
 
     rng = np.random.default_rng(args.seed)
     # 起点：--start 指定的表(优先) + 手工网格 + 随机可行点
@@ -297,8 +322,10 @@ def main():
         n_feas += 1
         starts.append(c)
     print(f"可行起点: {len(starts)}（手工网格{'已纳入' if s0 > -1e8 else '不合规'}）")
+    if not starts:
+        print("没有满足约束的可行起点，无法优化。")
+        return 1
 
-    results = []
     pool = []
     for si, st in enumerate(starts):
         cur, best = refine(st, wv, wa, sidx, nsongs, rng,
@@ -350,7 +377,7 @@ def main():
             json.dump({"best": [[float(a), float(b)] for a, b in best_anc],
                        "pool": [{"obj": o,
                                  "anchors": [[float(a), float(b)] for a, b in anc]}
-                                for o, anc in picked]}, f, indent=1)
+                                for o, anc in picked]}, f, indent=1, allow_nan=False)
         print(f"\n  已写出: {args.out}（含 {len(picked)} 个候选）")
     return 0
 

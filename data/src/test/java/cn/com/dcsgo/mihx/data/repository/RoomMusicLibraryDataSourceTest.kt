@@ -4,10 +4,13 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.data.local.MelodyDatabase
+import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +91,41 @@ class RoomMusicLibraryDataSourceTest {
 
         val restored = dataSource.restore()
         assertNull(restored.songs.single().fileFingerprint)
+    }
+
+    @Test
+    fun `persistSongs rolls back songs catalog and high water when retention cleanup fails`() = runBlocking {
+        dataSource.persistSongs(
+            listOf(song(id = 1, fileFingerprint = null).copy(artist = "Old", album = "Old")),
+            importedAt = 1L,
+        )
+        db.melodyDao().insertPlaybackEvent(
+            PlaybackEventEntity(
+                songId = 1,
+                startedAtMs = 0L,
+                durationMs = 100L,
+                isEffectivePlay = true,
+            ),
+        )
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_retention_cleanup BEFORE DELETE ON playback_events " +
+                "BEGIN SELECT RAISE(ABORT, 'retention failed'); END",
+        )
+
+        val failure = runCatching {
+            dataSource.persistSongs(
+                listOf(song(id = 2, fileFingerprint = null).copy(artist = "New", album = "New")),
+                importedAt = 2L,
+            )
+        }.exceptionOrNull()
+
+        assertNotNull(failure)
+        val dao = db.melodyDao()
+        assertEquals(listOf(1), dao.songs().map { it.id })
+        assertTrue(dao.artists().any { it.name == "Old" })
+        assertTrue(dao.artists().none { it.name == "New" })
+        assertEquals(100L, dao.totalDurationBetween(0L, Long.MAX_VALUE))
+        assertEquals(1L, dao.migrationState("song_id_high_water")?.completedAt)
     }
 
     private fun song(id: Int, fileFingerprint: String?): Song = Song(

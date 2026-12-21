@@ -5,6 +5,7 @@ import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.dao.SongSizeRow
 import cn.com.dcsgo.mihx.data.local.entity.WordPreferenceEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
@@ -200,6 +201,7 @@ class WordPreferencesRepositoryTest {
         override suspend fun dailyDurationsBetween(startMs: Long, endMs: Long): List<cn.com.dcsgo.mihx.data.local.dao.DailyDurationRow> = emptyList()
         override suspend fun playCountsBetween(startMs: Long, endMs: Long): List<cn.com.dcsgo.mihx.data.local.dao.SongPlayCountRow> = emptyList()
         override suspend fun quickSkipSongs(): List<cn.com.dcsgo.mihx.data.local.entity.QuickSkipSongEntity> = emptyList()
+        override fun observeQuickSkipSongs(): Flow<List<cn.com.dcsgo.mihx.data.local.entity.QuickSkipSongEntity>> = flowOf(emptyList())
         override suspend fun quickSkipSong(songId: Int): cn.com.dcsgo.mihx.data.local.entity.QuickSkipSongEntity? = null
         override suspend fun quickSkipShortPlay(songId: Int): cn.com.dcsgo.mihx.data.local.entity.QuickSkipShortPlayEntity? = null
         override suspend fun artists(): List<cn.com.dcsgo.mihx.data.local.entity.ArtistEntity> = emptyList()

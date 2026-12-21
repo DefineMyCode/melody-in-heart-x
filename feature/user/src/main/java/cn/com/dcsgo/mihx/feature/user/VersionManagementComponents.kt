@@ -149,7 +149,8 @@ fun VersionGroupRow(
     isPlaying: Boolean,
     forceExpanded: Boolean = false,
     modifier: Modifier = Modifier,
-    onPlayVersion: (Song) -> Unit,
+    /** 整行点击——立即播放该版本；第二个参数是**当前展示顺序**的版本列表（R-59）。 */
+    onPlayVersion: (Song, List<Song>) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onShowInfo: (Song) -> Unit,
     onDeleteVersion: (Song) -> Unit,
@@ -313,7 +314,8 @@ fun VersionGroupRow(
                             song = song,
                             isCurrentPlaying = isPlaying && currentSong?.id == song.id,
                             isLastItem = index == group.versions.lastIndex,
-                            onPlay = { onPlayVersion(song) },
+                            // R-59：队列上下文用**当前展示顺序**，上一首/下一首才与可见列表一致
+                            onPlay = { onPlayVersion(song, group.versions) },
                             onAddToQueue = { onAddToQueue(song) },
                             onShowInfo = { onShowInfo(song) },
                             onDelete = { onDeleteVersion(song) },

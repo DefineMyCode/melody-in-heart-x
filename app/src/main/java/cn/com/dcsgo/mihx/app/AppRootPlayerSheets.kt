@@ -120,8 +120,9 @@ internal fun AppRootPlayerSheets(
                     actions = ArtistDetailRouteActions(
                         onBack = { onSheetContentChange(PlayerSheetContent.Player) },
                         onSongClick = { song, contextSongs ->
-                            playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
+                            // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                             playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                            playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
                         },
                         onAlbumClick = { albumName ->
                             onSheetContentChange(PlayerSheetContent.Album(albumName))
@@ -153,8 +154,9 @@ internal fun AppRootPlayerSheets(
                     actions = AlbumDetailRouteActions(
                         onBack = { onSheetContentChange(PlayerSheetContent.Player) },
                         onSongClick = { song, contextSongs ->
-                            playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
+                            // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                             playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                            playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
                         },
                         onAlbumClick = { albumName ->
                             onSheetContentChange(PlayerSheetContent.Album(albumName))

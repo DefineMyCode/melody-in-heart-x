@@ -2,6 +2,7 @@ package cn.com.dcsgo.mihx.data.repository
 
 import cn.com.dcsgo.mihx.core.model.WordPreference
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
+import cn.com.dcsgo.mihx.data.local.dao.WordVoteDelta
 import cn.com.dcsgo.mihx.data.local.entity.WordPreferenceEntity
 import cn.com.dcsgo.mihx.domain.repository.WordPreferenceRepository
 import kotlinx.coroutines.Dispatchers
@@ -45,18 +46,18 @@ class WordPreferencesRepository(
             //
             // 饱和加法搬进 SQL：`MIN(x, 2147483647)` 让票数停在 Int 上限而不是溢出
             // 成负数（负数会让「票多者胜」判定静默翻转，比溢出本身更糟）。
-            effective.forEach { (word, weight) ->
-                // 幂等建行（已存在则忽略）→ 语句级原子增量。
-                // 两步之间不会被别的调用插队破坏：行不存在时建空行，
-                // 增量语句本身是 SQL 级原子的（x = x + delta），无 lost update。
-                melodyDao.ensureWordPreference(word, now)
-                melodyDao.addWordVotesDelta(
-                    word = word,
-                    likeDelta = if (liked) weight else 0,
-                    dislikeDelta = if (liked) 0 else weight,
-                    now = now,
-                )
-            }
+            // 同一首歌的一次多词结果是一个业务提交：任一词条失败时整批回滚；
+            // 每个词条仍使用 SQL 原子增量，保留并发结算不丢更新的语义。
+            melodyDao.addWordVotes(
+                votes = effective.map { (word, weight) ->
+                    WordVoteDelta(
+                        word = word,
+                        likeDelta = if (liked) weight else 0,
+                        dislikeDelta = if (liked) 0 else weight,
+                    )
+                },
+                now = now,
+            )
         }
     }
 

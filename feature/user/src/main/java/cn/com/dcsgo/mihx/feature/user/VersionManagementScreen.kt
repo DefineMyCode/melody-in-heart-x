@@ -103,7 +103,8 @@ fun VersionManagementScreen(
     currentSong: Song?,
     isPlaying: Boolean,
     onBack: () -> Unit,
-    onPlayVersion: (Song) -> Unit,
+    /** 播放某个版本；第二个参数是**当前展示顺序**的版本列表（R-59）。 */
+    onPlayVersion: (Song, List<Song>) -> Unit,
     onAddToQueue: (Song) -> Unit,
     onDeleteSong: (Song) -> Unit,
     onDetachVersion: (Song) -> Unit,

@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,6 +88,16 @@ class PlayerLibraryFacadeTest {
 
         assertEquals(listOf(3), state.songs.map { it.id })
         assertEquals(listOf("Changed"), state.playlists.map { it.name })
+        testScope.cancel()
+    }
+
+    @Test
+    fun releaseClearsSongsChangedListener() {
+        facade.listenForSongChanges()
+
+        facade.release()
+
+        assertNull(listener)
         testScope.cancel()
     }
 

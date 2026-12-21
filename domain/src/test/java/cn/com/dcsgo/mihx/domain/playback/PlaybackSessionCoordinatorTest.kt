@@ -40,6 +40,28 @@ class PlaybackSessionCoordinatorTest {
     }
 
     @Test
+    fun startQueuePlaybackDoesNotTrackWhileWaitingForConnection() {
+        controller.queueResult = PlaybackStartResult.PENDING_CONNECTION
+        val queue = PlayQueue().setQueue(songs(1), startIndex = 0)
+
+        val result = coordinator.startQueuePlayback(queue, index = 0)
+
+        assertNull(result)
+        assertNull(tracker.startedSongId)
+    }
+
+    @Test
+    fun startQueuePlaybackDoesNotTrackWhenControllerFails() {
+        controller.queueResult = PlaybackStartResult.FAILED
+        val queue = PlayQueue().setQueue(songs(1), startIndex = 0)
+
+        val result = coordinator.startQueuePlayback(queue, index = 0)
+
+        assertNull(result)
+        assertNull(tracker.startedSongId)
+    }
+
+    @Test
     fun startQueuePlaybackReturnsNullForInvalidIndex() {
         val queue = PlayQueue().setQueue(songs(1), startIndex = 0)
 
@@ -106,14 +128,16 @@ class PlaybackSessionCoordinatorTest {
         var duration = 0L
         var canPlaySingle = true
         var playedQueue = false
+        var queueResult = PlaybackStartResult.STARTED
         var played = false
         var paused = false
         var lastQueuePlan: ControllerQueuePlan? = null
         var seekPosition: Long? = null
 
-        override fun playQueue(plan: ControllerQueuePlan) {
+        override fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult {
             playedQueue = true
             lastQueuePlan = plan
+            return queueResult
         }
 
         override fun prepareQueue(plan: ControllerQueuePlan, positionMs: Long) = Unit

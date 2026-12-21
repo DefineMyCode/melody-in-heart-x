@@ -283,6 +283,12 @@ class MelodyDatabaseMigrationTest {
                     "windowsAnalyzed, durationSec, modelVersion, analyzedAt, vocalScore) " +
                     "VALUES (2, 0.1, 0.2, '[]', 0.0, 0, 0.0, 'yamnet-va-v3', 43, NULL)"
             )
+            execSQL(
+                "INSERT INTO song_emotions (songId, valence, arousal, curveJson, peakSec, " +
+                    "windowsAnalyzed, durationSec, modelVersion, analyzedAt, vocalScore) " +
+                    "VALUES (3, 0.2, 0.4, '[0.2,0.4]', 1.0, 3, 120.0, " +
+                    "'yamnet-va-v4-rms@b18e43ff', 44, NULL)"
+            )
             close()
         }
 
@@ -302,6 +308,11 @@ class MelodyDatabaseMigrationTest {
         db.query("SELECT modelVersion FROM song_emotions WHERE songId = 2").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals("yamnet-va-v3", cursor.getString(0))
+        }
+        // v4 但 vocalScore=null：读时无法做 v5 人声补偿，必须保留 v4 等补扫。
+        db.query("SELECT modelVersion FROM song_emotions WHERE songId = 3").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("yamnet-va-v4-rms@b18e43ff", cursor.getString(0))
         }
         // 曲线与 vocalScore 一律不动
         db.query("SELECT curveJson, vocalScore FROM song_emotions WHERE songId = 1").use { cursor ->

@@ -497,7 +497,9 @@ private fun PlaylistDetailView(
     // 多选 / 搜索状态
     val selection = rememberSongSelectionController()
     val displaySongs = selection.filterSongs(orderedSongs)
-    val selectedSongs = selection.selectedSongs(displaySongs)
+    // 多选作用域 = 当前可见（过滤后）列表：计数与批量操作同源（R-46）
+    val effectiveSelectedSongs = selection.effectiveSelectedSongs(displaySongs)
+    val effectiveSelectedCount = selection.effectiveSelectedCount(displaySongs)
     val isAllSelected = selection.isAllSelected(displaySongs)
 
     // 多选模式下系统返回键先退出多选
@@ -620,7 +622,7 @@ private fun PlaylistDetailView(
                     isSearching = selection.isSearching,
                     isSelectMode = selection.isSelectMode,
                     isAllSelected = isAllSelected,
-                    selectedCount = selection.selectedIds.size,
+                    selectedCount = effectiveSelectedCount,
                     canSelect = songs.isNotEmpty(),
                     onToggleSearch = selection::toggleSearch,
                     onToggleSelectMode = selection::toggleSelectMode,
@@ -645,7 +647,7 @@ private fun PlaylistDetailView(
                             .padding(horizontal = 16.dp),
                         contentPadding = PaddingValues(
                             bottom = when {
-                                selection.isSelectMode && selection.selectedIds.isNotEmpty() -> 88.dp
+                                selection.isSelectMode && effectiveSelectedCount > 0 -> 88.dp
                                 // FAB 在右下，给最后一项留出「时长 + ⋯」的可见空间
                                 canLocate -> 80.dp
                                 else -> 0.dp
@@ -787,27 +789,27 @@ private fun PlaylistDetailView(
 
         // ── 底部多选操作栏 ──
         AnimatedVisibility(
-            visible = selection.isSelectMode && selection.selectedIds.isNotEmpty(),
+            visible = selection.isSelectMode && effectiveSelectedCount > 0,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             SurfaceBar(
-                selectedCount = selection.selectedIds.size,
-                selectedDurationMs = selectedSongs.sumOf { it.durationMs },
+                selectedCount = effectiveSelectedCount,
+                selectedDurationMs = effectiveSelectedSongs.sumOf { it.durationMs },
                 onAddToPlaylist = { showBatchDialog = true },
                 onClear = selection::exitSelectMode,
             )
         }
 
         // ── 批量添加到歌单 Dialog（排除当前歌单） ──
-        if (showBatchDialog && selectedSongs.isNotEmpty()) {
+        if (showBatchDialog && effectiveSelectedSongs.isNotEmpty()) {
             BatchAddToPlaylistDialog(
-                songs = selectedSongs,
+                songs = effectiveSelectedSongs,
                 playlists = playlists.filterNot { it.id == selectedPlaylist.id },
                 onDismiss = { showBatchDialog = false },
                 onSelectPlaylist = { playlist ->
-                    onAddSongsToPlaylist(selectedSongs, playlist)
+                    onAddSongsToPlaylist(effectiveSelectedSongs, playlist)
                     showBatchDialog = false
                     selection.exitSelectMode()
                 },

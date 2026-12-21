@@ -6,6 +6,7 @@ import cn.com.dcsgo.mihx.domain.playback.ControllerQueuePlan
 import cn.com.dcsgo.mihx.domain.playback.PlaybackDurationTracker
 import cn.com.dcsgo.mihx.domain.playback.PlaybackSessionController
 import cn.com.dcsgo.mihx.domain.playback.PlaybackSessionCoordinator
+import cn.com.dcsgo.mihx.domain.playback.PlaybackStartResult
 import cn.com.dcsgo.mihx.domain.playback.SeekCoordinator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,7 +124,7 @@ class PlayerSessionFacadeTest {
         var played = false
         var paused = false
 
-        override fun playQueue(plan: ControllerQueuePlan) = Unit
+        override fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult = PlaybackStartResult.STARTED
 
         override fun prepareQueue(plan: ControllerQueuePlan, positionMs: Long) = Unit
 

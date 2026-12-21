@@ -34,4 +34,20 @@ class PlayerStartupFacadeTest {
             calls,
         )
     }
+
+    @Test
+    fun startFromExistingServiceSkipsRedundantStartButKeepsInitialization() {
+        facade.start(requestServiceStart = false)
+
+        assertEquals(
+            listOf(
+                "connectMediaController",
+                "loadInitialData:start",
+                "restorePlaybackState",
+                "loadInitialData:end",
+                "listenForSongChanges",
+            ),
+            calls,
+        )
+    }
 }

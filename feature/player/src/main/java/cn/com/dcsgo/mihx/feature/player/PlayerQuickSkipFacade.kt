@@ -2,6 +2,7 @@ package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.domain.quickskip.QuickSkipActions
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 秒切歌曲门面。
@@ -15,6 +16,9 @@ class PlayerQuickSkipFacade(
     suspend fun getQuickSkipSongs(): List<Song> {
         return quickSkipActions.getSongs()
     }
+
+    /** 秒切列表变化的可观察流（R-47）：表内容一变就发射。 */
+    fun observeSongIds(): Flow<Set<Int>> = quickSkipActions.observeSongIds()
 
     suspend fun addToQuickSkipSongs(songId: Int) {
         quickSkipActions.add(songId)

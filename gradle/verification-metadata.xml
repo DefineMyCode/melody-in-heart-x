@@ -6,7 +6,6 @@
       <trusted-artifacts>
          <trust file=".*-javadoc[.]jar" regex="true" reason="IDE-only javadoc jars, same detached-configuration path as sources jars; never used for compilation or runtime."/>
          <trust file=".*-sources[.]jar" regex="true" reason="IDE-only source jars pulled by Android Studio sync via detached configurations; never used for compilation or runtime."/>
-         <trust file="aapt2-.*[.]jar" regex="true" reason="AGP platform-specific aapt2 binary pulled by Android Studio sync via detached configurations; never used for compilation (real aapt2 comes from Android SDK)."/>
          <trust file="gradle-.*-src[.]zip" regex="true" reason="Gradle distribution source zip downloaded by the IDE for source navigation."/>
       </trusted-artifacts>
    </configuration>

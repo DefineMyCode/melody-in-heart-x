@@ -19,6 +19,7 @@ import cn.com.dcsgo.mihx.domain.playback.ControllerQueuePlan
 import cn.com.dcsgo.mihx.domain.playback.ControllerQueueSnapshot
 import cn.com.dcsgo.mihx.domain.playback.PlaybackControllerCallbacks
 import cn.com.dcsgo.mihx.domain.playback.PlaybackControllerPort
+import cn.com.dcsgo.mihx.domain.playback.PlaybackStartResult
 import java.util.concurrent.ExecutionException
 
 private const val TAG = "PlaybackController"
@@ -82,8 +83,13 @@ class PlaybackController(
     private var pendingQueueMutation = false
 
     private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
+    private val connectionCallbacks = mutableListOf<(ControllerPlaybackSnapshot) -> Unit>()
+    private val terminalPlaybackEndCoordinator = TerminalPlaybackEndCoordinator()
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                terminalPlaybackEndCoordinator.onPlaybackStarted()
+            }
             callbacks.onIsPlayingChanged(
                 isPlaying,
                 controller?.playbackState == Player.STATE_BUFFERING,
@@ -91,15 +97,13 @@ class PlaybackController(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+            if (playWhenReady) {
+                terminalPlaybackEndCoordinator.onPlaybackStarted()
+                return
+            }
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 val current = controller ?: return
-                // M-4：职责划分——切歌结算仅由 onMediaItemTransition 承担。
-                // REPEAT_MODE_ALL / REPEAT_MODE_ONE 下媒体项结束后必然触发 onMediaItemTransition
-                // （AUTO/REPEAT），此处若也上报会导致同一次结束被重复结算。
-                // 仅当队列真正耗尽（REPEAT_MODE_OFF 且无后续媒体项、不会发生过渡）时才在此上报。
-                if (current.repeatMode == Player.REPEAT_MODE_OFF && !current.hasNextMediaItem()) {
-                    callbacks.onMediaItemEnded(null, false)
-                }
+                settleTerminalPlaybackEnd(current)
             }
         }
 
@@ -130,7 +134,11 @@ class PlaybackController(
                     durationMs = current.duration,
                 )
             ) {
-                callbacks.onMediaItemEnded(current.currentMediaItem?.mediaId?.toIntOrNull(), false)
+                callbacks.onMediaItemEnded(
+                    current.currentMediaItem?.mediaId?.toIntOrNull(),
+                    false,
+                    true,
+                )
             }
         }
 
@@ -138,11 +146,12 @@ class PlaybackController(
             val currentController = controller
             val newIndex = currentController?.currentMediaItemIndex ?: C.INDEX_UNSET
             // 回绕后剩余数量会重新变大，仅靠剩余阈值判断会漏掉补队列，导致无限播放枯竭，
-            // 因此这里用索引判断回绕并传给 onMediaItemEnded（详见 isMediaItemWrap）。
+            // 因此这里用索引和切换原因判断回绕并传给 onMediaItemEnded（详见 isMediaItemWrap）。
             val wrapped = isMediaItemWrap(
                 previousIndex = lastCurrentMediaItemIndex,
                 newIndex = newIndex,
                 mediaItemCount = currentController?.mediaItemCount ?: 0,
+                transitionReason = reason,
             )
             lastCurrentMediaItemIndex = newIndex
 
@@ -157,6 +166,7 @@ class PlaybackController(
                 callbacks.onMediaItemEnded(
                     mediaItem.mediaId.toIntOrNull(),
                     wrapped,
+                    reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
                 )
             }
         }
@@ -172,13 +182,26 @@ class PlaybackController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                callbacks.onPlaybackEnded()
+                val current = controller ?: return
+                if (current.repeatMode == Player.REPEAT_MODE_OFF && !current.hasNextMediaItem()) {
+                    settleTerminalPlaybackEnd(current)
+                } else {
+                    callbacks.onPlaybackEnded()
+                }
             }
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             AppLog.error(TAG, "onPlayerError: ${error.errorCodeName} ${error.message}", error)
             callbacks.onPlayerError(controller?.currentMediaItem?.mediaId?.toIntOrNull())
+        }
+    }
+
+    private fun settleTerminalPlaybackEnd(current: MediaController) {
+        if (current.repeatMode != Player.REPEAT_MODE_OFF || current.hasNextMediaItem()) return
+        terminalPlaybackEndCoordinator.onTerminalEnd {
+            callbacks.onMediaItemEnded(null, false, true)
+            callbacks.onPlaybackEnded()
         }
     }
 
@@ -200,19 +223,39 @@ class PlaybackController(
     }
 
     override fun connect(onConnected: (ControllerPlaybackSnapshot) -> Unit) {
-        val sessionToken = SessionToken(
-            context,
-            ComponentName(context, serviceClass)
-        )
-        val future = MediaController.Builder(context, sessionToken).buildAsync()
-        // M-1：future 回调。注意不要命名为 listener——会遮蔽类级别的 Player.Listener
+        connectInternal(onConnected)
+    }
+
+    /** 用户主动播放无需额外回调；空回调不会随连续点击在连接期间累积。 */
+    private fun connectInternal(onConnected: ((ControllerPlaybackSnapshot) -> Unit)?) {
+        var immediateController: MediaController? = null
+        var newFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+        synchronized(stateLock) {
+            if (released) return
+            val connected = controller
+            if (connected != null) {
+                immediateController = connected
+            } else {
+                if (controllerFuture == null) {
+                    val sessionToken = SessionToken(context, ComponentName(context, serviceClass))
+                    val future = MediaController.Builder(context, sessionToken).buildAsync()
+                    controllerFuture = future
+                    newFuture = future
+                }
+                onConnected?.let(connectionCallbacks::add)
+            }
+        }
+        immediateController?.let { connected ->
+            onConnected?.invoke(connected.toPlaybackSnapshot())
+            return
+        }
+        val future = newFuture ?: return
         val futureCallback = Runnable {
             val connectedController = try {
                 future.get()
             } catch (e: Exception) {
-                // M-1：已释放、或已被新 connect 替换的旧 future，其取消/失败不是「连接失败」，
-                // 不能上报 onControllerUnavailable，更不能清空新连接的 pending 队列。
-                if (isStaleFuture(future)) {
+                val dropped = abortPendingActions(future)
+                if (dropped == null) {
                     AppLog.debug(TAG, "Ignore stale connection callback: ${e.javaClass.simpleName}")
                     return@Runnable
                 }
@@ -221,54 +264,43 @@ class PlaybackController(
                     "MediaController connection failed",
                     (e as? ExecutionException)?.cause ?: e,
                 )
-                abortPendingActions("播放服务连接失败")
+                if (dropped > 0) {
+                    AppLog.warning(TAG, "Dropped $dropped pending MediaController action(s)")
+                }
+                callbacks.onControllerUnavailable(dropped, "播放服务连接失败")
                 return@Runnable
             }
-            // M-1：锁内只做身份校验与挂载；pending 动作在锁外执行，避免 MediaController
-            // 调用阻塞状态锁（runWhenConnected / release 都在等这把锁）。
             var stale = false
+            val callbacksToNotify: List<(ControllerPlaybackSnapshot) -> Unit>
             synchronized(stateLock) {
                 if (released || controllerFuture !== future) {
                     stale = true
+                    callbacksToNotify = emptyList()
                 } else {
                     controller = connectedController
+                    controllerFuture = null
                     connectedController.addListener(listener)
+                    callbacksToNotify = connectionCallbacks.toList()
+                    connectionCallbacks.clear()
                 }
             }
             if (stale) {
-                // 控制器已释放或被更新的连接替换：主动清理本 future，避免残留
                 runCatching { MediaController.releaseFuture(future) }
                 return@Runnable
             }
             drainPendingActions(connectedController)
-            onConnected(connectedController.toPlaybackSnapshot())
+            val snapshot = connectedController.toPlaybackSnapshot()
+            callbacksToNotify.forEach { callback ->
+                try {
+                    callback(snapshot)
+                } catch (e: Exception) {
+                    AppLog.error(TAG, "MediaController connected callback failed", e)
+                }
+            }
             AppLog.info(TAG, "MediaController connected")
-        }
-        synchronized(stateLock) {
-            // M-1：释放后实例不可复用，直接取消新 future
-            if (released) {
-                runCatching { MediaController.releaseFuture(future) }
-                return
-            }
-            // M-1：重复 connect() 守卫——若已有 future，先断开旧 controller、
-            // 释放旧 future，避免旧 future 的监听器泄漏、双控制器并存
-            controller?.removeListener(listener)
-            controller = null
-            controllerFuture?.let { oldFuture ->
-                runCatching { MediaController.releaseFuture(oldFuture) }
-            }
-            controllerFuture = future
         }
         future.addListener(futureCallback, ContextCompat.getMainExecutor(context))
     }
-
-    /**
-     * M-1：判断回调所属 future 是否已过期（已释放，或被新 [connect] 替换）。
-     * 旧 future 的回调不得再挂载控制器，也不得上报连接失败。
-     */
-    private fun isStaleFuture(
-        future: com.google.common.util.concurrent.ListenableFuture<MediaController>,
-    ): Boolean = synchronized(stateLock) { released || controllerFuture !== future }
 
     fun controllerOrNull(): MediaController? = controller
 
@@ -302,34 +334,38 @@ class PlaybackController(
             ?: fallback.coerceAtLeast(0L)
     }
 
-    fun runWhenConnected(action: (MediaController) -> Unit): Boolean {
-        // 快路径：控制器已就绪，直接执行（action 内部的字段写入经 @Volatile 保证可见性）
+    private fun runWhenConnected(action: (MediaController) -> Unit): PlaybackStartResult {
         val currentController = controller
         if (currentController != null) {
-            // 快路径动作若抛异常，返回 false，避免上层（如 playSingle）误判动作已成功而启动计时/统计
             return try {
                 action(currentController)
-                true
+                PlaybackStartResult.STARTED
             } catch (e: Exception) {
                 AppLog.error(TAG, "Controller action failed (fast path)", e)
-                false
+                PlaybackStartResult.FAILED
             }
         }
-        // 慢路径：未连接，入队待 drainPendingActions 消费。加锁保护 pendingActions 的
-        // 读改写，与 drainPendingActions（主线程回调）和 release（任意线程）串行化。
-        // 队列溢出回调放到锁外，避免回调链（UI/持久化）在状态锁内执行。
+
         var overflowed = false
+        var connectionMissing = false
         val readyController = synchronized(stateLock) {
             val latestController = controller
             if (latestController == null) {
-                if (pendingActions.size >= MAX_PENDING_ACTIONS) {
-                    // 队列已满说明控制器长时间未就绪：丢弃最早的动作，保证队列有界。
-                    pendingActions.removeFirst()
-                    overflowed = true
+                if (released || controllerFuture == null) {
+                    connectionMissing = true
+                } else {
+                    if (pendingActions.size >= MAX_PENDING_ACTIONS) {
+                        pendingActions.removeFirst()
+                        overflowed = true
+                    }
+                    pendingActions.addLast(action)
                 }
-                pendingActions.addLast(action)
             }
             latestController
+        }
+        if (connectionMissing) {
+            callbacks.onControllerUnavailable(0, "播放服务尚未连接")
+            return PlaybackStartResult.FAILED
         }
         if (overflowed) {
             AppLog.warning(
@@ -338,14 +374,14 @@ class PlaybackController(
             )
             callbacks.onControllerUnavailable(1, "播放服务尚未就绪")
         }
-        if (readyController == null) return false
-        // double-check 命中：等待锁期间控制器已就绪，动作在锁外执行
-        try {
+        if (readyController == null) return PlaybackStartResult.PENDING_CONNECTION
+        return try {
             action(readyController)
+            PlaybackStartResult.STARTED
         } catch (e: Exception) {
             AppLog.error(TAG, "Controller action failed after connect", e)
+            PlaybackStartResult.FAILED
         }
-        return true
     }
 
     override fun pause() {
@@ -353,6 +389,7 @@ class PlaybackController(
     }
 
     override fun play() {
+        connectInternal(null)
         runWhenConnected { it.play() }
     }
 
@@ -407,8 +444,9 @@ class PlaybackController(
      * 加了会让所有用户点歌请求被静默吞掉、服务继续放旧歌。
      * 保护 live session 的职责属于恢复路径（[prepareQueue] 与其上层调用方）。
      */
-    override fun playQueue(plan: ControllerQueuePlan) {
-        runWhenConnected { controller ->
+    override fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult {
+        connectInternal(null)
+        return runWhenConnected { controller ->
             val startedAt = PerformanceTrace.nowMs()
             lastSyncedQueueFingerprint = plan.fingerprint()
             pendingQueueMutation = true
@@ -479,6 +517,7 @@ class PlaybackController(
 
     override fun playSingle(song: Song): Boolean {
         val mediaItem = SongMediaItemMapper.toMediaItem(song) ?: return false
+        connectInternal(null)
         // M-2：透传 runWhenConnected 的执行结果。控制器未连接时动作仅入队未执行，
         // 返回 false 让上层（PlaybackSessionCoordinator）不启动时长跟踪，避免错误计时
         return runWhenConnected { controller ->
@@ -488,7 +527,7 @@ class PlaybackController(
             controller.setMediaItem(mediaItem)
             controller.prepare()
             controller.play()
-        }
+        } == PlaybackStartResult.STARTED
     }
 
     override fun syncQueue(plan: ControllerQueuePlan) {
@@ -583,6 +622,7 @@ class PlaybackController(
             controller?.removeListener(listener)
             controller = null
             pendingActions.clear()
+            connectionCallbacks.clear()
             // M-1：releaseFuture 取消 future，配合 released 标志阻断回调"复活"
             controllerFuture?.let { future ->
                 runCatching { MediaController.releaseFuture(future) }
@@ -616,17 +656,20 @@ class PlaybackController(
      * 若继续保留这些动作，它们会在下一次连接成功时被批量重放，
      * 产生用户早已放弃的播放/切歌行为，因此这里选择丢弃并显式告知上层。
      */
-    private fun abortPendingActions(reason: String) {
-        // M-1：在锁内清空 pendingActions，与 runWhenConnected / drainPendingActions 串行化
-        val dropped = synchronized(stateLock) {
-            val count = pendingActions.size
-            pendingActions.clear()
-            count
+    private fun abortPendingActions(
+        future: com.google.common.util.concurrent.ListenableFuture<MediaController>,
+    ): Int? {
+        return synchronized(stateLock) {
+            if (released || controllerFuture !== future) {
+                null
+            } else {
+                controllerFuture = null
+                connectionCallbacks.clear()
+                val count = pendingActions.size
+                pendingActions.clear()
+                count
+            }
         }
-        if (dropped > 0) {
-            AppLog.warning(TAG, "Dropped $dropped pending MediaController action(s): $reason")
-        }
-        callbacks.onControllerUnavailable(dropped, reason)
     }
 
     private fun ControllerQueuePlan.toMediaItems(): List<MediaItem> {
@@ -679,11 +722,14 @@ internal fun isMediaItemWrap(
     previousIndex: Int,
     newIndex: Int,
     mediaItemCount: Int,
+    transitionReason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
 ): Boolean {
     return newIndex == 0 &&
         previousIndex != C.INDEX_UNSET &&
         previousIndex >= mediaItemCount - 1 &&
-        previousIndex > newIndex
+        previousIndex > newIndex &&
+        // 两项窗口的手动 1→0 无法区分上一首与尾部下一首；保守不判 wrap，AUTO 则方向明确。
+        (mediaItemCount > 2 || transitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
 }
 
 /**

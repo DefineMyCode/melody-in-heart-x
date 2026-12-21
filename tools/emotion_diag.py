@@ -23,7 +23,9 @@ EmotionGroup.categoriesFor 的投票逻辑，输出四类诊断：
 """
 import argparse
 import collections
+import io
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -35,8 +37,12 @@ from emotion_mirror import (  # noqa: E402
     CURRENT_MODEL_VERSION as _CUR_MODEL_VERSION,
     GROUPS as _GROUPS,
     LEGACY_GROUPS as _LEGACY_GROUPS,
+    adjusted_curve,
+    connect_readonly,
     groups_for as _groups_for,
     label_pattern,
+    model_version_filter,
+    shift_for,
 )
 
 
@@ -85,6 +91,41 @@ AUTO_HEADLINES = [GROUPS[i][3] for i in AUTO_IDX]
 HEADLINES = [g[3] for g in GROUPS]
 
 RANDOM_BASELINE = 1.0 / len(AUTO)   # top1 随机基线 = 1/9 ≈ 11.1%
+
+
+def _reject_json_constant(value):
+    raise ValueError("JSON 不允许非有限数值: %s" % value)
+
+
+def parse_curve_json(text, min_windows=2):
+    """解析有限、成对的逐窗曲线；短曲线返回空列表，畸形数据明确报错。"""
+    if min_windows < 0:
+        raise ValueError("min_windows 必须非负")
+    array = json.loads(text, parse_constant=_reject_json_constant)
+    if not isinstance(array, list) or len(array) % 2:
+        raise ValueError("curveJson 必须是长度为偶数的数组")
+    count = len(array) // 2
+    if count < min_windows:
+        return []
+    curve = []
+    for index in range(count):
+        valence = float(array[index * 2])
+        arousal = float(array[index * 2 + 1])
+        if not math.isfinite(valence) or not math.isfinite(arousal):
+            raise ValueError("curveJson 只能包含有限数值")
+        curve.append((valence, arousal))
+    return curve
+
+
+def format_optional(value, format_spec="+.3f"):
+    return "不可计算" if value is None else format(value, format_spec)
+
+
+def positive_int(value):
+    parsed = int(value)
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("必须是正整数")
+    return parsed
 
 
 # ── 投票（categoriesFor 的向量化镜像）────────────────────────────────────
@@ -154,34 +195,42 @@ def tags_to_headlines(picked):
 def load_songs(conn, model_version=None):
     sql = (
         "SELECT songId, valence, arousal, curveJson, peakSec, windowsAnalyzed, "
-        "durationSec, modelVersion, userValence, userArousal, userTags "
+        "durationSec, modelVersion, vocalScore, userValence, userArousal, userTags "
         "FROM song_emotions WHERE windowsAnalyzed > 0"
     )
     params = ()
     if model_version:
-        # 按坐标系**标签**前缀匹配 —— 指纹变了也还在同一坐标系里
-        sql += " AND modelVersion LIKE ?"
-        params = (label_pattern(model_version),)
+        clause, params = model_version_filter(model_version)
+        sql += " AND " + clause
     rows = conn.execute(sql, params).fetchall()
     out = []
-    for r in rows:
+    for row in rows:
         try:
-            arr = json.loads(r["curveJson"])
-        except Exception:
+            raw_curve = parse_curve_json(row["curveJson"])
+        except (TypeError, ValueError):
             continue
-        n = len(arr) // 2
-        if n < 2:
+        if not raw_curve:
             continue
-        curve = [(float(arr[i * 2]), float(arr[i * 2 + 1])) for i in range(n)]
+        vocal_score = row["vocalScore"]
+        raw_valence = float(row["valence"])
+        arousal = float(row["arousal"])
+        if not math.isfinite(raw_valence) or not math.isfinite(arousal):
+            continue
         out.append({
-            "songId": r["songId"],
-            "valence": float(r["valence"]),
-            "arousal": float(r["arousal"]),
-            "curve": curve,
-            "modelVersion": r["modelVersion"] or "",
-            "userTags": [t for t in (r["userTags"] or "").split(",") if t.strip()],
-            "userValence": r["userValence"],
-            "userArousal": r["userArousal"],
+            "songId": row["songId"],
+            # 原始值仅供模型输出诊断；投票、锚点与歌级统计统一用补偿后的值。
+            "raw_valence": raw_valence,
+            "raw_curve": raw_curve,
+            "valence": raw_valence + shift_for(vocal_score),
+            "arousal": arousal,
+            "curve": adjusted_curve(raw_curve, vocal_score),
+            "vocalScore": vocal_score,
+            "modelVersion": row["modelVersion"] or "",
+            "userTags": [
+                tag for tag in (row["userTags"] or "").split(",") if tag.strip()
+            ],
+            "userValence": row["userValence"],
+            "userArousal": row["userArousal"],
         })
     return out
 
@@ -198,11 +247,15 @@ def load_titles(conn):
 def pearson(x, y):
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
+    if x.size != y.size:
+        raise ValueError("pearson 输入长度必须一致")
     if x.size < 2:
-        return float("nan")
+        return None
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("pearson 输入必须是有限数值")
     xm, ym = x - x.mean(), y - y.mean()
     d = math_sqrt(float((xm ** 2).sum()) * float((ym ** 2).sum()))
-    return float((xm * ym).sum() / d) if d > 0 else float("nan")
+    return float((xm * ym).sum() / d) if d > 0 else None
 
 
 def math_sqrt(x):
@@ -223,8 +276,14 @@ def rankdata(a):
 
 
 def spearman(x, y):
-    if len(x) < 2:
-        return float("nan")
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    if x.size != y.size:
+        raise ValueError("spearman 输入长度必须一致")
+    if x.size < 2:
+        return None
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError("spearman 输入必须是有限数值")
     return pearson(rankdata(x), rankdata(y))
 
 
@@ -246,6 +305,15 @@ def pct(x, q):
 # ── k-means（numpy 自实现，用于锚点标定分析）──────────────────────────
 def kmeans(x, k, iters=60, seed=0):
     """x: (n, d)。返回 (centers (k, d), labels (n,))，k-means++ 初始化。"""
+    x = np.asarray(x, dtype=np.float64)
+    if x.ndim != 2 or not x.shape[0] or not x.shape[1]:
+        raise ValueError("kmeans 需要非空二维数组")
+    if not 0 < k <= x.shape[0]:
+        raise ValueError("kmeans 的 k 必须在 1..样本数之间")
+    if iters < 0:
+        raise ValueError("kmeans iters 必须非负")
+    if not np.isfinite(x).all():
+        raise ValueError("kmeans 输入必须是有限数值")
     rng = np.random.default_rng(seed)
     n = x.shape[0]
     centers = np.empty((k, x.shape[1]), dtype=np.float64)
@@ -274,9 +342,10 @@ def kmeans(x, k, iters=60, seed=0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("db")
-    ap.add_argument("--bootstrap", type=int, default=200)
+    ap.add_argument("--bootstrap", type=positive_int, default=200)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--model", default="", help="只分析指定 modelVersion 的曲线")
+    ap.add_argument("--model", default="", help="完整 modelVersion 精确匹配；纯标签匹配其坐标系")
+    ap.add_argument("--out", default="", help="可选严格 JSON 报告，包含逐窗数组与 ICC")
     args = ap.parse_args()
 
     try:
@@ -284,16 +353,12 @@ def main():
     except Exception:
         pass
 
-    if not os.path.exists(args.db):
-        print(f"找不到数据库: {args.db}")
-        return 1
-
-    con = sqlite3.connect(args.db)
-    con.row_factory = sqlite3.Row
     try:
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    except Exception:
-        pass
+        con = connect_readonly(args.db)
+    except (FileNotFoundError, sqlite3.Error) as exc:
+        print(str(exc))
+        return 1
+    con.row_factory = sqlite3.Row
 
     songs = load_songs(con, args.model or None)
     titles = load_titles(con)
@@ -308,6 +373,8 @@ def main():
     print(f"数据库      : {args.db}")
     print(f"曲库歌曲    : {total_songs}")
     print(f"已分析      : {len(songs)}（有曲线）")
+    compensated_count = sum(shift_for(s["vocalScore"]) != 0.0 for s in songs)
+    print(f"人声补偿    : {compensated_count} 首；除【1】原始输出外均用补偿后曲线")
     print(f"人工标记    : {n_tagged}")
     print()
 
@@ -318,20 +385,35 @@ def main():
     # 逐窗预计算（旧曲线用旧锚点, 否则坐标系错配: valence 正偏会被当成"正面"）
     per_song = []
     all_v, all_a = [], []
+    all_raw_v, all_raw_a = [], []
     ver_counts = collections.Counter(s["modelVersion"] for s in songs)
     for s in songs:
         g = curve_to_groups(s["curve"], anchor_array(groups_for(s["modelVersion"])))
         per_song.append(g)
         all_v.extend(c[0] for c in s["curve"])
         all_a.extend(c[1] for c in s["curve"])
+        all_raw_v.extend(c[0] for c in s["raw_curve"])
+        all_raw_a.extend(c[1] for c in s["raw_curve"])
     all_v = np.asarray(all_v)
     all_a = np.asarray(all_a)
+    all_raw_v = np.asarray(all_raw_v)
+    all_raw_a = np.asarray(all_raw_a)
     if len(ver_counts) > 1:
         print(f"  曲线版本分布: {dict(ver_counts)}（混合坐标系，逐首按各自版本的锚点投票）")
 
-    # ── 1. 输出分布 ──
+    # ── 1. 输出分布：原始模型头与补偿后的投票输入必须明确分开 ──
     print("─" * 66)
-    print("【1】模型输出分布")
+    print("【1】原始模型输出分布（未补偿，仅用于模型头诊断）")
+    print("─" * 66)
+    for axis, vals in (("valence", all_raw_v), ("arousal", all_raw_a)):
+        print(f"\n  {axis} 逐窗分布  n={vals.size}  "
+              f"min={vals.min():+.3f} max={vals.max():+.3f} "
+              f"mean={vals.mean():+.3f} std={vals.std():.3f}")
+        for line in histogram(vals):
+            print(line)
+
+    print("─" * 66)
+    print("【1b】补偿后投票输入分布（v5 人声补偿，仅 valence 平移）")
     print("─" * 66)
     for axis, vals in (("valence", all_v), ("arousal", all_a)):
         print(f"\n  {axis} 逐窗分布  n={vals.size}  "
@@ -342,11 +424,18 @@ def main():
 
     song_v = np.array([s["valence"] for s in songs])
     song_a = np.array([s["arousal"] for s in songs])
-    r_p = pearson(song_v, song_a)
-    r_s = spearman(song_v, song_a)
-    print(f"\n  逐窗  V-A 相关: pearson={r_p:+.3f}  spearman={r_s:+.3f}")
-    print(f"  歌级  V-A 相关: pearson={pearson(song_v, song_a):+.3f}  "
-          f"spearman={spearman(song_v, song_a):+.3f}")
+    r_p = pearson(all_v, all_a)
+    r_s = spearman(all_v, all_a)
+    song_p = pearson(song_v, song_a)
+    song_s = spearman(song_v, song_a)
+    print(
+        "\n  逐窗  V-A 相关: pearson=%s  spearman=%s"
+        % (format_optional(r_p), format_optional(r_s))
+    )
+    print(
+        "  歌级  V-A 相关: pearson=%s  spearman=%s"
+        % (format_optional(song_p), format_optional(song_s))
+    )
     print("  → 判读: |r|>0.8 = 两轴塌缩成一个维度（头只学到了一个方向）")
 
     # 未定率
@@ -611,22 +700,39 @@ def main():
         new_anchors.append((float(centers[j][0]), float(centers[j][1])))
     new_hist = window_histogram(new_anchors)
 
+    current_total = int(cur_hist.sum())
+    new_total = int(new_hist.sum())
+
+    def percentage_text(count, total):
+        if total <= 0:
+            return "不可计算"
+        return "%.1f%%" % (count / total * 100)
+
     print(f"\n  对歌级 (meanV, meanA) 做 {len(AUTO)} 簇 k-means，与当前锚点 1-1 匹配:")
     print(f"  {'组':<6} {'当前锚点':<15} {'实际中心':<15} {'偏移':<7} "
           f"{'现锚点窗占比':<13} {'重标定后':<9}")
     for k, gi in enumerate(AUTO_IDX):
-        g = active[gi]
-        j, dist = match[gi]
-        c = centers[j]
-        print(f"  {g[3]:<6} ({g[1]:+.2f},{g[2]:+.2f})    ({c[0]:+.2f},{c[1]:+.2f})    "
-              f"{dist:5.2f}   {cur_hist[k] / cur_hist.sum() * 100:5.1f}%         "
-              f"{new_hist[k] / new_hist.sum() * 100:5.1f}%")
+        group = active[gi]
+        cluster_index, distance = match[gi]
+        center = centers[cluster_index]
+        current_text = percentage_text(cur_hist[k], current_total)
+        new_text = percentage_text(new_hist[k], new_total)
+        print(
+            f"  {group[3]:<6} ({group[1]:+.2f},{group[2]:+.2f})    "
+            f"({center[0]:+.2f},{center[1]:+.2f})    {distance:5.2f}   "
+            f"{current_text:>13} {new_text:>9}"
+        )
     print(f"\n  歌级 V 均值 {song_v.mean():+.3f} / A 均值 {song_a.mean():+.3f}  "
           f"(正值多 = 模型系统性正偏)")
     neg_cur = sum(cur_hist[k] for k, gi in enumerate(AUTO_IDX) if active[gi][1] < 0)
     neg_new = sum(new_hist[k] for k, gi in enumerate(AUTO_IDX) if active[gi][1] < 0)
-    print(f"  负面组(V<0) 窗占比: 现锚点 {neg_cur / cur_hist.sum() * 100:.1f}%  →  "
-          f"重标定 {neg_new / new_hist.sum() * 100:.1f}%")
+    print(
+        "  负面组(V<0) 窗占比: 现锚点 %s  →  重标定 %s"
+        % (
+            percentage_text(neg_cur, current_total),
+            percentage_text(neg_new, new_total),
+        )
+    )
     print("\n  → 判读: 偏移大 = 该组锚点与实际输出分布脱节（词条覆盖不均的根因）")
     print("    重标定是纯数学调整（改 EmotionGroup 的 anchorV/anchorA），不需要重训模型。")
 
@@ -635,33 +741,54 @@ def main():
     print("─" * 66)
     print("【7】艺人级 ICC —— 模型测的是情绪，还是「谁唱的」？")
     print("─" * 66)
-    artist_rows = con.execute(
-        "SELECT e.songId, e.valence, e.arousal, s.artist "
+    artist_sql = (
+        "SELECT e.songId, e.valence, e.arousal, e.vocalScore, s.artist "
         "FROM song_emotions e JOIN songs s ON s.id = e.songId "
         "WHERE e.windowsAnalyzed > 0"
-    ).fetchall()
+    )
+    artist_params = ()
+    if args.model:
+        clause, artist_params = model_version_filter(args.model, "e.modelVersion")
+        artist_sql += " AND " + clause
+    artist_rows = con.execute(artist_sql, artist_params).fetchall()
     by_artist = {}
-    for r in artist_rows:
-        by_artist.setdefault(r["artist"], []).append((float(r["valence"]), float(r["arousal"])))
+    for row in artist_rows:
+        compensated_v = float(row["valence"]) + shift_for(row["vocalScore"])
+        by_artist.setdefault(row["artist"], []).append(
+            (compensated_v, float(row["arousal"]))
+        )
 
     def calc_icc(vals_by_artist, key):
-        groups = [np.asarray([v[key] for v in vs], dtype=np.float64)
-                  for vs in vals_by_artist.values() if len(vs) >= 2]
-        if not groups:
-            return float("nan"), 0, 0
-        allv = np.concatenate(groups)
-        grand, n, k = allv.mean(), len(allv), len(groups)
-        ssb = sum(len(g) * (g.mean() - grand) ** 2 for g in groups)
-        ssw = sum(((g - g.mean()) ** 2).sum() for g in groups)
+        groups = [
+            np.asarray([value[key] for value in values], dtype=np.float64)
+            for values in vals_by_artist.values()
+            if len(values) >= 2
+        ]
+        k = len(groups)
+        n = sum(len(group) for group in groups)
+        if k < 2 or n <= k:
+            return None, k, n
+        all_values = np.concatenate(groups)
+        grand = all_values.mean()
+        ssb = sum(len(group) * (group.mean() - grand) ** 2 for group in groups)
+        ssw = sum(((group - group.mean()) ** 2).sum() for group in groups)
         dfb, dfw = k - 1, n - k
         msb, msw = ssb / dfb, ssw / dfw
-        n0 = (n - sum(len(g) ** 2 for g in groups) / n) / dfw
-        return float((msb - msw) / (msb + (n0 - 1) * msw)), k, n
+        n0 = (n - sum(len(group) ** 2 for group in groups) / n) / dfw
+        denominator = msb + (n0 - 1) * msw
+        if not math.isfinite(denominator) or denominator <= 0.0:
+            return None, k, n
+        value = float((msb - msw) / denominator)
+        return (value if math.isfinite(value) else None), k, n
 
+    icc_results = {}
     for name, key in (("valence", 0), ("arousal", 1)):
-        icc_v, k, n = calc_icc(by_artist, key)
-        print(f"  {name}: ICC = {icc_v:+.3f}   "
-              f"(多曲艺人 {k} 位 / {n} 首参与方差分解)")
+        icc_value, k, n = calc_icc(by_artist, key)
+        icc_results[name] = {"value": icc_value, "artists": k, "songs": n}
+        print(
+            "  %s: ICC = %s   (多曲艺人 %d 位 / %d 首参与方差分解)"
+            % (name, format_optional(icc_value), k, n)
+        )
     print("\n  → 判读: ICC 高 = 同一艺人的歌被模型给出相近分数 → 模型主要在识别")
     print("    「谁唱的」(音色/曲风/制作风格)，而非逐曲情绪；ICC 近 0 = 分数逐曲独立。")
     print("    这是 YAMNet 音频事件表征「音色主导」在生产模型自身输出上的直接测量。")
@@ -688,13 +815,37 @@ def main():
                         dtype=np.float64)
         within = np.mean([
             float(np.std([c[key] for c in s["curve"]])) ** 2 for s in songs])
-        ratio = within / win.var() if win.var() > 0 else 0.0
-        print(f"    {name}: 逐窗 std={win.std():.3f}  歌级 std={song.std():.3f}  "
-              f"窗内方差占比={ratio:.1%}")
+        variance = float(win.var())
+        ratio = within / variance if variance > 0 else None
+        print(
+            "    %s: 逐窗 std=%.3f  歌级 std=%.3f  窗内方差占比=%s"
+            % (name, win.std(), song.std(), format_optional(ratio, ".1%"))
+        )
     print("    → 判读: 窗内占比高 = 同一首歌内逐窗有起伏（曲线有信息）；")
     print("      若接近 100% 则每首歌内部几乎不变，曲线是平的。")
 
+    window_arrays = []
+    for song, groups in zip(songs, per_song):
+        window_arrays.append({
+            "songId": song["songId"],
+            "modelVersion": song["modelVersion"],
+            "raw_valence": [float(point[0]) for point in song["raw_curve"]],
+            "raw_arousal": [float(point[1]) for point in song["raw_curve"]],
+            "valence": [float(point[0]) for point in song["curve"]],
+            "arousal": [float(point[1]) for point in song["curve"]],
+            "groups": [int(group) for group in groups],
+        })
+    report = {
+        "model": args.model or None,
+        "window_arrays": window_arrays,
+        "icc": icc_results,
+    }
     con.close()
+    if args.out:
+        with io.open(args.out, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(report, stream, ensure_ascii=False, allow_nan=False, indent=2)
+            stream.write("\n")
+        print(f"\n  已写出: {args.out}")
     print()
     print("=" * 66)
     return 0

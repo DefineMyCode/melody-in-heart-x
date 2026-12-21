@@ -324,34 +324,44 @@ object EmbeddedLyricsParser {
 
     /**
      * 解析 SYLT 帧数据：[enc][lang×3][时间戳格式][内容类型][描述符（按编码终止）]
-     *   之后循环：[4 字节 BE 时间戳][文本（按编码终止）]
+     *   之后循环：[文本（按编码终止）][4 字节 BE 时间戳]。
+     *
+     * 仅接受毫秒时间戳（0x02）。MPEG 帧（0x01）换算需要音频采样率、MPEG 版本和层，
+     * 当前纯字节流入口没有这些信息，因此明确跳过，不能把帧号冒充 milliseconds。
      */
     private fun parseSyltFrameData(data: ByteArray): List<LyricLine> {
         val lines = mutableListOf<LyricLine>()
         if (data.size < 6) return lines // enc + lang(3) + tsFormat + contentType
         val encoding = data[0].toInt() and 0xFF
-
-        var pos = when (encoding) {
-            0x01, 0x02 -> findUtf16Terminator(data, 4)?.plus(2) ?: return lines
-            else -> findSingleByteTerminator(data, 4)?.plus(1) ?: return lines
+        val timestampFormat = data[4].toInt() and 0xFF
+        if (timestampFormat != 0x02) {
+            AppLog.debug(TAG, "Skip SYLT with unsupported timestamp format $timestampFormat")
+            return lines
         }
 
-        while (pos + 4 <= data.size) {
-            val timestamp = readUInt32BE(data, pos)
-            pos += 4
+        var pos = when (encoding) {
+            0x01, 0x02 -> findUtf16Terminator(data, 6)?.plus(2) ?: return lines
+            else -> findSingleByteTerminator(data, 6)?.plus(1) ?: return lines
+        }
 
+        while (pos < data.size) {
             val textStart = pos
             val termStart: Int = when (encoding) {
                 0x01, 0x02 -> findUtf16Terminator(data, pos) ?: break
                 else -> findSingleByteTerminator(data, pos) ?: break
             }
+            val terminatorSize = if (encoding == 0x01 || encoding == 0x02) 2 else 1
+            val timestampStart = termStart + terminatorSize
+            if (timestampStart + 4 > data.size) break
+
+            val timestamp = readUInt32BE(data, timestampStart)
             if (termStart > textStart) {
                 val text = decodeText(data, textStart, termStart, encoding)
                 if (!text.isNullOrBlank()) {
                     lines.add(LyricLine(timestamp, text))
                 }
             }
-            pos = termStart + if (encoding == 0x01 || encoding == 0x02) 2 else 1
+            pos = timestampStart + 4
         }
 
         return lines.sortedBy { it.timeMs }

@@ -7,7 +7,7 @@ data class ControllerQueueSnapshot(
 
 data class PlaybackControllerCallbacks(
     val onIsPlayingChanged: (isPlaying: Boolean, isBuffering: Boolean) -> Unit,
-    val onMediaItemEnded: (songId: Int?, wrapped: Boolean) -> Unit,
+    val onMediaItemEnded: (songId: Int?, wrapped: Boolean, naturalCompletion: Boolean) -> Unit,
     val onPlaybackSnapshot: (ControllerPlaybackSnapshot) -> Unit,
     val onPlaybackEnded: () -> Unit,
     /** 播放源错误（如本地文件缺失），传当前媒体项对应的歌曲 id */

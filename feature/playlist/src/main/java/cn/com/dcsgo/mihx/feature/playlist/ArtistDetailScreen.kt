@@ -172,7 +172,7 @@ fun ArtistDetailScreen(
                         isSearching = selection.isSearching,
                         isSelectMode = selection.isSelectMode,
                         isAllSelected = isAllSelected,
-                        selectedCount = selection.selectedIds.size,
+                        selectedCount = selection.effectiveSelectedCount(displaySongs),
                         canSelect = artistSongs.isNotEmpty(),
                         onToggleSearch = selection::toggleSearch,
                         onToggleSelectMode = selection::toggleSelectMode,
@@ -195,7 +195,7 @@ fun ArtistDetailScreen(
                         contentPadding = PaddingValues(
                             top = 8.dp,
                             bottom = when {
-                                selection.isSelectMode && selection.selectedIds.isNotEmpty() -> 88.dp
+                                selection.isSelectMode && selection.effectiveSelectedCount(displaySongs) > 0 -> 88.dp
                                 // FAB 在右下，给最后一项留出「时长 + ⋯」的可见空间
                                 canLocate -> 80.dp
                                 else -> 24.dp
@@ -339,7 +339,7 @@ fun ArtistDetailScreen(
 
         // ── 底部多选操作栏 ──
         AnimatedVisibility(
-            visible = selection.isSelectMode && selection.selectedIds.isNotEmpty(),
+            visible = selection.isSelectMode && selection.effectiveSelectedCount(displaySongs) > 0,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier.align(Alignment.BottomCenter)
@@ -413,7 +413,7 @@ data class ArtistDetailRouteActions(
     val onBack: () -> Unit,
     val onSongClick: (Song, List<Song>) -> Unit,
     val onAlbumClick: (String) -> Unit = {},
-    val onAddSongToPlaylist: (Song, Playlist) -> Unit = { _, _ -> },
+    val onAddSongToPlaylist: (Song, Playlist) -> Boolean = { _, _ -> false },
     val onAddSongsToPlaylist: (List<Song>, Playlist) -> Int = { _, _ -> 0 },
     val onCreatePlaylistWithResult: (String) -> Playlist? = { null },
 )
@@ -445,8 +445,8 @@ fun ArtistDetailRoute(
         onAlbumClick = actions.onAlbumClick,
         loadSongInfo = loadSongInfo,
         onAddSongToPlaylist = { song, playlist ->
-            actions.onAddSongToPlaylist(song, playlist)
-            showToast("已添加到「${playlist.name}」")
+            val added = actions.onAddSongToPlaylist(song, playlist)
+            showToast(songAddedToPlaylistMessage(added, playlist.name))
         },
         onAddSongsToPlaylist = { songsToAdd, playlist ->
             val added = actions.onAddSongsToPlaylist(songsToAdd, playlist)

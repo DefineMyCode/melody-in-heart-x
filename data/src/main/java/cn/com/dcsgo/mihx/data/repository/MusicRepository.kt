@@ -21,10 +21,12 @@ import cn.com.dcsgo.mihx.data.util.AlbumArtProvider
 import cn.com.dcsgo.mihx.data.util.AudioFileUtils
 import cn.com.dcsgo.mihx.data.util.AudioMetadataExtractor
 import cn.com.dcsgo.mihx.data.util.SongPathResolver
+import cn.com.dcsgo.mihx.domain.importing.FolderImportResult
 import cn.com.dcsgo.mihx.domain.model.DeleteSongResult
 import cn.com.dcsgo.mihx.domain.model.DuplicateSongGroup
 import cn.com.dcsgo.mihx.domain.model.FileCheckMode
 import cn.com.dcsgo.mihx.domain.model.LocalFileValidationResult
+import cn.com.dcsgo.mihx.domain.repository.EmotionFailureRepository
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,9 +37,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,10 +55,22 @@ internal sealed class BackingFileDeleteResult {
     data class Failure(val reason: String) : BackingFileDeleteResult()
 }
 
+private data class SongsPersistRequest(
+    val snapshot: List<Song>,
+    val importedAt: Long,
+    val onPersisted: (() -> Unit)?,
+)
+
+private data class PlaylistsPersistRequest(
+    val snapshot: List<Playlist>,
+    val updatedAt: Long,
+)
+
 class MusicRepository(
     private val context: Context? = null,
     private val legacyJsonMigration: LegacyJsonMigration? = null,
     private val melodyDao: MelodyDao? = null,
+    private val emotionFailureRepository: EmotionFailureRepository? = null,
 ) {
 
     private val songs = mutableListOf<Song>()
@@ -89,6 +101,36 @@ class MusicRepository(
         AppLog.error(TAG, "persistScope: unhandled persistence failure: ${e.message}", e)
     }
     private val persistScope = CoroutineScope(SupervisorJob() + persistDispatcher + persistExceptionHandler)
+
+    private val songsPersister = roomDataSource?.let { room ->
+        LatestSnapshotPersister<SongsPersistRequest>(
+            scope = persistScope,
+            onError = { request, error ->
+                AppLog.error(
+                    TAG,
+                    "persistSongs: failed to persist ${request.snapshot.size} songs: ${error.message}",
+                    error,
+                )
+            },
+        ) { request ->
+            room.persistSongs(request.snapshot, importedAt = request.importedAt)
+            request.onPersisted?.invoke()
+        }
+    }
+    private val playlistsPersister = roomDataSource?.let { room ->
+        LatestSnapshotPersister<PlaylistsPersistRequest>(
+            scope = persistScope,
+            onError = { request, error ->
+                AppLog.error(
+                    TAG,
+                    "persistPlaylists: failed to persist ${request.snapshot.size} playlists: ${error.message}",
+                    error,
+                )
+            },
+        ) { request ->
+            room.persistPlaylists(request.snapshot, updatedAt = request.updatedAt)
+        }
+    }
 
     /** 测试用：等待所有已提交的持久化写完成后再断言 DAO 状态 */
     @VisibleForTesting
@@ -180,6 +222,10 @@ class MusicRepository(
         // "loadPersistedSongs: failed: null"），且写锁被原线程永久持有不释放，后续所有 lock.read /
         // lock.write 永久阻塞——启动卡死在「启动中...」页。此处先锁外查高水位，锁内只做纯内存变更。
         val maxKnownSongId = dao.maxKnownSongId()
+        val maxInLibrary = restoredLibrary.songs.maxOfOrNull { it.id } ?: 0
+        // 在清理任何旧关联之前先固化高水位；之后即使删掉最高 ID 及其全部关联，
+        // 重启分配仍保持单调，不会继承 EmotionFailureStore 或其他历史状态。
+        dao.advanceSongIdHighWater(maxOf(maxKnownSongId ?: 0, maxInLibrary))
 
         lock.write {
             songs.clear()
@@ -189,10 +235,10 @@ class MusicRepository(
             // M-4（评审 2026-10-15）：nextId 以「全库已知最大 songId」（含统计/播放事件/秒切/情绪等
             // 关联表的残留引用）为高水位，防止被删歌曲的 id 在重启后被新导入歌曲复用、继承其统计。
             // SongEntity.id 非自增，maxKnownSongId() 为 null（空库）时回退曲库内最大 id。
-            val maxInLibrary = songs.maxOfOrNull { it.id } ?: 0
             nextId = maxOf(maxKnownSongId ?: maxInLibrary, maxInLibrary) + 1
             nextPlaylistId = (playlists.maxOfOrNull { it.id } ?: 0) + 1
         }
+        cleanupOrphanEmotionFailures(restoredLibrary.songs.mapTo(mutableSetOf()) { it.id })
         AppLog.info(TAG, "restoreFromRoom: restored ${restoredLibrary.songs.size} songs, ${restoredLibrary.playlists.size} playlists")
         migrateLegacyAlbumArtUris()
     }
@@ -263,36 +309,49 @@ class MusicRepository(
      *  用于修正「先即时通知 UI → 异步落盘」竞态：歌手/专辑目录读自 Room，落盘完成前
      *  UI 刷新会读到旧目录，须等落盘完成后再补一次通知。 */
     private fun persistSongs(onPersisted: (() -> Unit)? = null) {
-        val room = roomDataSource ?: return
+        val persister = songsPersister ?: return
         val snapshot: List<Song>
         lock.read { snapshot = songs.toList() }
-        val now = System.currentTimeMillis()
-        persistScope.launch {
-            try {
-                room.persistSongs(snapshot, importedAt = now)
-                onPersisted?.invoke()
-            } catch (e: Exception) {
-                AppLog.error(TAG, "persistSongs: failed to persist ${snapshot.size} songs: ${e.message}", e)
-            }
-        }
+        persister.submit(
+            SongsPersistRequest(
+                snapshot = snapshot,
+                importedAt = System.currentTimeMillis(),
+                onPersisted = onPersisted,
+            ),
+        )
         AppLog.debug(TAG, "persistSongs: queued ${snapshot.size} songs to Room")
     }
 
     /** 快照当前歌单列表并排入 Room 落盘队列（无 Room 时为空操作，仅出现在纯内存测试中）。 */
     private fun persistPlaylists() {
-        val room = roomDataSource ?: return
+        val persister = playlistsPersister ?: return
         val snapshot: List<Playlist>
         lock.read { snapshot = playlists.toList() }
-        val now = System.currentTimeMillis()
-        persistScope.launch {
-            try {
-                room.persistPlaylists(snapshot, updatedAt = now)
-            } catch (e: Exception) {
-                AppLog.error(TAG, "persistPlaylists: failed to persist ${snapshot.size} playlists: ${e.message}", e)
-            }
-        }
+        persister.submit(
+            PlaylistsPersistRequest(
+                snapshot = snapshot,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
         AppLog.debug(TAG, "persistPlaylists: queued ${snapshot.size} playlists to Room")
     }
+
+    /** 失败后无需用户重做内存操作：重试各自保留的最新歌曲/歌单快照。 */
+    fun retryPendingPersists() {
+        songsPersister?.retry()
+        playlistsPersister?.retry()
+    }
+
+    @VisibleForTesting
+    internal fun songsPersistenceStatus(): AsyncPersistenceStatus =
+        songsPersister?.status ?: AsyncPersistenceStatus(dirty = false, error = null)
+
+    @VisibleForTesting
+    internal fun playlistsPersistenceStatus(): AsyncPersistenceStatus =
+        playlistsPersister?.status ?: AsyncPersistenceStatus(dirty = false, error = null)
+
+    @VisibleForTesting
+    internal fun pendingSongsSnapshot(): List<Song>? = songsPersister?.pendingSnapshot()?.snapshot
 
     fun getSongs(): List<Song> = lock.read { songs.toList() }
 
@@ -430,31 +489,54 @@ class MusicRepository(
     // 支持 1000+ 文件，封面提取并行执行，不阻塞主线程
     // ─────────────────────────────────────────────────────────────
     /**
-     * @param treeUri OpenDocumentTree 返回的 tree URI
-     * @param onProgress 进度回调：(已处理数, 总数)
-     * @return 实际新增的歌曲数量（已存在被跳过的不会计入）
+     * 保留原数量契约；需要区分零新增原因时调用 [addFolderDetailed]。
      */
     suspend fun addFolder(
         treeUri: Uri,
         onProgress: ((processed: Int, total: Int) -> Unit)? = null
-    ): Int = withContext(Dispatchers.IO) {
-        val importStartedAt = PerformanceTrace.nowMs()
-        val ctx = context ?: return@withContext 0
+    ): Int = addFolderDetailed(treeUri, onProgress).addedCount
 
-        // 持久化树形 URI 权限
+    /**
+     * @param treeUri OpenDocumentTree 返回的 tree URI
+     * @param onProgress 进度回调：(已处理数, 总数)
+     * @return 可区分新增、全重复、空目录、权限与失败的结构化结果
+     */
+    suspend fun addFolderDetailed(
+        treeUri: Uri,
+        onProgress: ((processed: Int, total: Int) -> Unit)? = null
+    ): FolderImportResult = withContext(Dispatchers.IO) {
+        val importStartedAt = PerformanceTrace.nowMs()
+        val ctx = context ?: return@withContext FolderImportResult.Failure("应用上下文不可用")
+
+        // 持久化树形 URI 权限。
+        //
+        // 评审 2026-12-21 · R-74：**READ 是最低要求，WRITE 是可选的**。
+        // 旧实现一次性请求 READ|WRITE，只读 Provider 上会抛 SecurityException，
+        // 结果整次导入被判为「权限拒绝」——用户选了个可读的目录却什么都导不进来。
+        // 现在：先按 READ|WRITE 取（可写 Provider 的正常路径），失败则降级为只读导入；
+        // 删除单曲时另行检查 canWrite（见 SongFileOps.deleteBackingFile）。
+        val readFlag = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val writeFlag = android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         try {
-            ctx.contentResolver.takePersistableUriPermission(
-                treeUri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+            ctx.contentResolver.takePersistableUriPermission(treeUri, readFlag or writeFlag)
         } catch (e: SecurityException) {
-            AppLog.error(TAG, "addFolder: cannot persist permission", e)
-            return@withContext 0
+            AppLog.warning(
+                TAG,
+                "addFolder: write permission unavailable, falling back to read-only: ${e.message}",
+            )
+            try {
+                ctx.contentResolver.takePersistableUriPermission(treeUri, readFlag)
+            } catch (e2: SecurityException) {
+                AppLog.error(TAG, "addFolder: cannot persist read permission", e2)
+                return@withContext FolderImportResult.PermissionDenied
+            }
         }
 
         val rootDoc = DocumentFile.fromTreeUri(ctx, treeUri)
-            ?: run { AppLog.error(TAG, "addFolder: cannot open selected tree"); return@withContext 0 }
+            ?: run {
+                AppLog.error(TAG, "addFolder: cannot open selected tree")
+                return@withContext FolderImportResult.Failure("无法打开所选文件夹")
+            }
 
         val folderName = rootDoc.name ?: treeUri.lastPathSegment ?: "新文件夹"
         AppLog.info(TAG, "addFolder: scanning selected folder")
@@ -482,7 +564,7 @@ class MusicRepository(
         )
         AppLog.info(TAG, "addFolder: found ${audioFiles.size} audio files and ${lrcFilesByKey.size} lrc files")
 
-        if (audioFiles.isEmpty()) return@withContext 0
+        if (audioFiles.isEmpty()) return@withContext FolderImportResult.EmptyDirectory
 
         // 创建对应歌单（已在 IO 线程，无需额外同步，但锁内操作）
         val playlist = lock.write { createPlaylistInternal(folderName) }
@@ -502,98 +584,98 @@ class MusicRepository(
         // 并行度：按可用核心自适应，clamp 到 [4, 16]（I/O 等待型负载，低配机防内存尖峰/高配机充分并行）
         val cores = Runtime.getRuntime().availableProcessors()
         val parallelism = cores.coerceIn(4, 16)
-        val semaphore = Semaphore(parallelism)
         AppLog.info(TAG, "addFolder: parallelism=$parallelism (cores=$cores)")
         val processedCount = AtomicInteger(0)
         val addedCount = AtomicInteger(0)
+        val duplicateCount = AtomicInteger(0)
 
         // 清零封面缓存统计，便于导入结束后核对按内容哈希去重的效果
         AlbumArtExtractor.resetCacheStats()
 
-        // 并行处理所有文件
-        audioFiles.map { audioFile ->
-            async(Dispatchers.IO) {
-                semaphore.acquire()
-                try {
-                    val fileUri = audioFile.uri
+        try {
+            importInParallel(
+                items = audioFiles,
+                parallelism = parallelism,
+                onFailure = { audioFile, error ->
+                    AppLog.warning(TAG, "addFolder: skip ${audioFile.uri}: ${error.message}")
+                    onProgress?.invoke(processedCount.incrementAndGet(), audioFiles.size)
+                },
+            ) { audioFile ->
+                val fileUri = audioFile.uri
 
-                    // 去重检查：uri 相同 或 真实物理路径相同(经不同 tree 重复导入)都跳过
-                    if (!importUris.add(fileUri)) {
-                        onProgress?.invoke(processedCount.incrementAndGet(), audioFiles.size)
-                        return@async null
-                    }
-                    val realPath = SongPathResolver.resolveRealPath(ctx, fileUri)
-                    if (realPath != null && !existingRealPaths.add(realPath)) {
-                        AppLog.info(
-                            TAG,
-                            "addFolder: skip duplicate real path (imported via another tree) -> $realPath"
-                        )
-                        onProgress?.invoke(processedCount.incrementAndGet(), audioFiles.size)
-                        return@async null
-                    }
-
-                    val displayName = audioFile.displayName
-                    val fallbackTitle = AudioFileUtils.stripAudioExtension(displayName)
-
-                    // 单次 MMR 打开同时提取元数据 + 内嵌封面字节（省一次 setDataSource，导入大文件夹的主要优化）
-                    val extracted = AudioMetadataExtractor.extractMetadataWithEmbeddedArt(
-                        ctx,
-                        fileUri,
-                        fallbackTitle,
-                    )
-
-                    val songId: Int
-                    val albumArtUri: Uri?
-
-                    // 封面解码/压缩/落盘也在 IO 线程完成，避免主线程阻塞
-                    lock.write { songId = nextId++ }
-                    albumArtUri = AlbumArtExtractor.getAlbumArtUri(
-                        ctx,
-                        fileUri,
-                        preExtractedBytes = extracted.embeddedArtBytes,
-                    )
-
-                    val song = Song(
-                        id = songId,
-                        title = extracted.metadata.title,
-                        artist = extracted.metadata.artist,
-                        album = extracted.metadata.album,
-                        sampleRate = extracted.metadata.sampleRate,
-                        bitDepth = extracted.metadata.bitDepth,
-                        bitRateKbps = extracted.metadata.bitRateKbps,
-                        channelCount = extracted.metadata.channelCount,
-                        audioCodec = extracted.metadata.audioCodec,
-                        spatialAudio = extracted.metadata.spatialAudio,
-                        durationMs = extracted.metadata.durationMs,
-                        uri = fileUri,
-                        albumArtUri = albumArtUri,
-                        lrcUri = lrcFilesByKey[audioFile.matchKey],
-                    )
-
-                    lock.write {
-                        songs.add(song)
-                        // m-1（评审 2026-10-15）：导入循环内不逐首整表落盘歌单（每次都会
-                        // 「删光全部歌单引用再整表重插」，1000 首歌 = 1000 次全量重写），
-                        // 统一由循环结束后的 persistPlaylists() 落盘一次
-                        addSongToPlaylistInternal(playlist.id, song.id, persist = false)
-                        processedCount.incrementAndGet()
-                        addedCount.incrementAndGet()
-                    }
-
-                    onProgress?.invoke(processedCount.get(), audioFiles.size)
-                    song
-                } finally {
-                    semaphore.release()
+                // 去重检查：uri 相同 或 真实物理路径相同(经不同 tree 重复导入)都跳过
+                if (!importUris.add(fileUri)) {
+                    duplicateCount.incrementAndGet()
+                    onProgress?.invoke(processedCount.incrementAndGet(), audioFiles.size)
+                    return@importInParallel null
                 }
-            }
-        }.awaitAll().filterNotNull()
+                val realPath = SongPathResolver.resolveRealPath(ctx, fileUri)
+                if (realPath != null && !existingRealPaths.add(realPath)) {
+                    duplicateCount.incrementAndGet()
+                    AppLog.info(
+                        TAG,
+                        "addFolder: skip duplicate real path (imported via another tree) -> $realPath"
+                    )
+                    onProgress?.invoke(processedCount.incrementAndGet(), audioFiles.size)
+                    return@importInParallel null
+                }
 
-        updatePlaylistSongCount(playlist.id)
-        // 持久化歌曲和歌单数据
-        persistSongs()
-        persistPlaylists()
-        // 通知 UI 刷新（歌曲、歌单、曲库歌手/专辑目录）
-        notifySongsChanged()
+                val displayName = audioFile.displayName
+                val fallbackTitle = AudioFileUtils.stripAudioExtension(displayName)
+
+                // 单次 MMR 打开同时提取元数据 + 内嵌封面字节（省一次 setDataSource，导入大文件夹的主要优化）
+                val extracted = AudioMetadataExtractor.extractMetadataWithEmbeddedArt(
+                    ctx,
+                    fileUri,
+                    fallbackTitle,
+                )
+
+                val songId: Int
+                val albumArtUri: Uri?
+
+                // 封面解码/压缩/落盘也在 IO 线程完成，避免主线程阻塞
+                lock.write { songId = nextId++ }
+                albumArtUri = AlbumArtExtractor.getAlbumArtUri(
+                    ctx,
+                    fileUri,
+                    preExtractedBytes = extracted.embeddedArtBytes,
+                )
+
+                val song = Song(
+                    id = songId,
+                    title = extracted.metadata.title,
+                    artist = extracted.metadata.artist,
+                    album = extracted.metadata.album,
+                    sampleRate = extracted.metadata.sampleRate,
+                    bitDepth = extracted.metadata.bitDepth,
+                    bitRateKbps = extracted.metadata.bitRateKbps,
+                    channelCount = extracted.metadata.channelCount,
+                    audioCodec = extracted.metadata.audioCodec,
+                    spatialAudio = extracted.metadata.spatialAudio,
+                    durationMs = extracted.metadata.durationMs,
+                    uri = fileUri,
+                    albumArtUri = albumArtUri,
+                    lrcUri = lrcFilesByKey[audioFile.matchKey],
+                )
+
+                lock.write {
+                    songs.add(song)
+                    addSongToPlaylistInternal(playlist.id, song.id, persist = false)
+                    processedCount.incrementAndGet()
+                    addedCount.incrementAndGet()
+                }
+
+                onProgress?.invoke(processedCount.get(), audioFiles.size)
+                song
+            }
+        } finally {
+            // 明确选择“提交成功部分”：普通单文件失败与外层取消都统一收尾。
+            // 取消仍由 importInParallel 继续抛出，但已加入内存的成功项不会只留在内存。
+            updatePlaylistSongCount(playlist.id)
+            persistSongs()
+            persistPlaylists()
+            notifySongsChanged()
+        }
         val finalAddedCount = addedCount.get()
         AppLog.info(
             TAG,
@@ -610,13 +692,22 @@ class MusicRepository(
                 "skippedCount" to audioFiles.size - finalAddedCount,
             ),
         )
-        finalAddedCount
+        FolderImportResult.fromScan(
+            audioFileCount = audioFiles.size,
+            addedCount = finalAddedCount,
+            duplicateCount = duplicateCount.get(),
+        )
     }
 
     suspend fun importFolder(
         treeUri: Uri,
         onProgress: (processed: Int, total: Int) -> Unit,
     ): Int = addFolder(treeUri, onProgress)
+
+    suspend fun importFolderDetailed(
+        treeUri: Uri,
+        onProgress: (processed: Int, total: Int) -> Unit,
+    ): FolderImportResult = addFolderDetailed(treeUri, onProgress)
 
 
     // ─────────────────────────────────────────────────────────────
@@ -648,7 +739,8 @@ class MusicRepository(
      */
     fun addSongsToPlaylist(playlistId: Int, songIds: List<Int>): Int = lock.write {
         var added = 0
-        songIds.forEach { songId ->
+        // 输入重复项与已存在成员仍按既有“跳过”契约处理，绝不写入重复 cross-ref。
+        songIds.distinct().forEach { songId ->
             if (addSongToPlaylistInternal(playlistId, songId, persist = false)) added++
         }
         if (added > 0) persistPlaylists()
@@ -659,6 +751,7 @@ class MusicRepository(
     private fun addSongToPlaylistInternal(playlistId: Int, songId: Int, persist: Boolean = true): Boolean {
         val index = playlists.indexOfFirst { it.id == playlistId }
         if (index < 0) return false
+        if (songs.none { it.id == songId }) return false
         val playlist = playlists[index]
         if (playlist.songIds.contains(songId)) return false
         // songIds 为不可变 List，增改用 copy 生成新实例
@@ -682,10 +775,16 @@ class MusicRepository(
         true
     }
 
-    /** 调整歌单内歌曲顺序（持久化 sortOrder） */
+    /** 调整歌单内歌曲顺序（持久化 sortOrder）；输入必须是当前成员的完整排列。 */
     fun reorderPlaylist(playlistId: Int, orderedSongIds: List<Int>): Boolean = lock.write {
         val index = playlists.indexOfFirst { it.id == playlistId }
         if (index < 0) return@write false
+        val current = playlists[index].songIds
+        if (orderedSongIds.size != current.size) return@write false
+        if (orderedSongIds.toSet().size != orderedSongIds.size) return@write false
+        if (current.toSet().size != current.size) return@write false
+        if (orderedSongIds.sorted() != current.sorted()) return@write false
+        if (orderedSongIds.any { songId -> songs.none { it.id == songId } }) return@write false
         playlists[index] = playlists[index].copy(songIds = orderedSongIds)
         persistPlaylists()
         AppLog.info(TAG, "reorderPlaylist: id=$playlistId, count=${orderedSongIds.size}")
@@ -696,6 +795,8 @@ class MusicRepository(
     fun replacePlaylistSongs(playlistId: Int, songIds: List<Int>): Boolean = lock.write {
         val index = playlists.indexOfFirst { it.id == playlistId }
         if (index < 0) return@write false
+        if (songIds.toSet().size != songIds.size) return@write false
+        if (songIds.any { songId -> songs.none { it.id == songId } }) return@write false
         playlists[index] = playlists[index].copy(songIds = songIds)
         updatePlaylistSongCount(playlistId)
         persistPlaylists()
@@ -822,7 +923,7 @@ class MusicRepository(
      * 带元数据刷新的文件校验。
      *
      * 流程：
-     * 1. 缺失检测：URI 打不开的歌曲移除并清理关联数据（原有逻辑不变）
+     * 1. 缺失检测：仅明确不存在的歌曲移除并清理关联数据；权限/I/O 等校验失败保留
      * 2. 元数据刷新：
      *    - [FileCheckMode.QUICK] 按「文件大小 + 最后修改时间」指纹预筛，仅重新提取变化者；
      *    - [FileCheckMode.DEEP] 对 URI 存活的全部歌曲重新提取。
@@ -842,9 +943,14 @@ class MusicRepository(
             )
         }
 
-        val missingIds = snapshot
-            .filter { it.uri != null && !SongFileOps.fileExists(context, it.uri!!) }
-            .mapTo(mutableSetOf()) { it.id }
+        val existenceBySongId = snapshot.mapNotNull { song ->
+            val uri = song.uri ?: return@mapNotNull null
+            song.id to SongFileOps.fileExists(context, uri)
+        }.toMap()
+        val missingIds = existenceBySongId
+            .filterValues { it == SongFileExistence.MISSING }
+            .keys
+        val checkFailedCount = existenceBySongId.count { it.value == SongFileExistence.CHECK_FAILED }
 
         var removedPlaylistRefs = 0
         if (missingIds.isNotEmpty()) {
@@ -866,11 +972,13 @@ class MusicRepository(
             cleanupMissingSongAssociations(missingIds)
         }
 
-        // ── 元数据刷新（URI 存活的歌曲） ──
-        val aliveSongs = snapshot.filter { it.uri != null && it.id !in missingIds }
+        // 校验失败的歌曲整首跳过；只有确认可打开的文件才进入元数据刷新。
+        val aliveSongs = snapshot.filter { existenceBySongId[it.id] == SongFileExistence.EXISTS }
         val candidates: List<Song> = when (mode) {
             FileCheckMode.DEEP -> aliveSongs
-            FileCheckMode.QUICK -> aliveSongs.filter { SongFileOps.hasFileFingerprintChanged(context, it) }
+            FileCheckMode.QUICK -> aliveSongs.filter {
+                SongFileOps.shouldInspectForQuickValidation(context, it)
+            }
         }
         val updatedCount = if (candidates.isEmpty()) {
             0
@@ -878,13 +986,14 @@ class MusicRepository(
             refreshMetadata(candidates)
         }
 
-        if (missingIds.isEmpty() && updatedCount == 0) {
+        if (missingIds.isEmpty() && checkFailedCount == 0 && updatedCount == 0) {
             AppLog.info(TAG, "validateAndCleanupLocalFiles($mode): all ${snapshot.size} songs clean")
         } else {
             AppLog.info(
                 TAG,
                 "validateAndCleanupLocalFiles($mode): removed ${missingIds.size} missing, " +
-                    "$removedPlaylistRefs playlist refs, $updatedCount/${candidates.size} metadata updated",
+                    "skipped $checkFailedCount check failures, $removedPlaylistRefs playlist refs, " +
+                    "$updatedCount/${candidates.size} metadata updated",
             )
         }
         // 任何变化(删歌或元数据更新)都要通知 UI 刷新快照, 否则元数据更新要重启才可见
@@ -1012,7 +1121,7 @@ class MusicRepository(
                     val fallbackTitle = AudioFileUtils.stripAudioExtension(displayName)
                     val meta = AudioMetadataExtractor.extractMetadata(ctx, uri, fallbackTitle)
 
-                    val changed = meta.title != song.title ||
+                    val metadataChanged = meta.title != song.title ||
                         meta.artist != song.artist ||
                         meta.album != song.album ||
                         (meta.sampleRate != 0 && meta.sampleRate != song.sampleRate) ||
@@ -1024,7 +1133,6 @@ class MusicRepository(
                         // codec 读取失败时不动 spatialAudio，避免把已识别的 true 清掉
                         (meta.audioCodec.isNotBlank() && meta.spatialAudio != song.spatialAudio) ||
                         (meta.durationMs > 0L && meta.durationMs != song.durationMs)
-                    if (!changed) return@async null
 
                     // 封面：仅当专辑/歌手变化时重取（同一首歌换封面极少见）。
                     // 缓存按内容哈希命名：封面内容没变会自动复用旧文件，变了会落新哈希文件，无需手动清缓存
@@ -1057,8 +1165,18 @@ class MusicRepository(
                     } catch (_: Exception) {
                         null
                     }
+                    if (!SongFileOps.shouldPersistMetadataRefresh(
+                            metadataChanged = metadataChanged,
+                            previousFingerprint = song.fileFingerprint,
+                            currentFingerprint = newFingerprint,
+                        )
+                    ) {
+                        return@async null
+                    }
 
-                    AppLog.info(TAG, "metadata refreshed: id=${song.id} '${song.title}' -> '${meta.title}'")
+                    if (metadataChanged) {
+                        AppLog.info(TAG, "metadata refreshed: id=${song.id} '${song.title}' -> '${meta.title}'")
+                    }
                     RefreshResult(
                         songId = song.id,
                         title = meta.title,
@@ -1106,19 +1224,30 @@ class MusicRepository(
         results.size
     }
 
-    /** 清理文件缺失歌曲在播放统计 / 秒切 / 播放事件等表中的关联数据 */
+    /** 启动时清除已不存在歌曲的失败记录，避免旧 DataStore 项无限残留。 */
+    private suspend fun cleanupOrphanEmotionFailures(existingSongIds: Set<Int>) {
+        val failures = emotionFailureRepository ?: return
+        val orphanIds = failures.currentFailures().keys.filterNot { it in existingSongIds }
+        if (orphanIds.isNotEmpty()) failures.clearAll(orphanIds)
+    }
+
+    /** 删除、文件校验和去重共用：Room 关联与 DataStore 失败记录必须一起清理。 */
     private suspend fun cleanupMissingSongAssociations(songIds: Set<Int>) {
-        val dao = melodyDao ?: return
-        // 分批执行，避免整目录丢失时数万 ID 一次性绑定触发 SQLite 'too many SQL variables'。
-        songIds.toList().chunked(900).forEach { chunk ->
-            dao.deletePlayStatsForSongs(chunk)
-            dao.deletePlaybackEventsForSongs(chunk)
-            dao.deleteQuickSkipSongsFor(chunk)
-            dao.deleteQuickSkipShortPlaysFor(chunk)
-            dao.deleteSongEmotionsFor(chunk)
+        if (songIds.isEmpty()) return
+        val dao = melodyDao
+        if (dao != null) {
+            // 分批执行，避免整目录丢失时数万 ID 一次性绑定触发 SQLite 'too many SQL variables'。
+            songIds.toList().chunked(900).forEach { chunk ->
+                dao.deletePlayStatsForSongs(chunk)
+                dao.deletePlaybackEventsForSongs(chunk)
+                dao.deleteQuickSkipSongsFor(chunk)
+                dao.deleteQuickSkipShortPlaysFor(chunk)
+                dao.deleteSongEmotionsFor(chunk)
+            }
+            dao.deleteOrphanArtists()
+            dao.deleteOrphanAlbums()
         }
-        dao.deleteOrphanArtists()
-        dao.deleteOrphanAlbums()
+        emotionFailureRepository?.clearAll(songIds.toList())
     }
 
 

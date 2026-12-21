@@ -8,8 +8,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import cn.com.dcsgo.mihx.core.common.AppLogger
-import cn.com.dcsgo.mihx.player.di.ApplicationScope
+import cn.com.dcsgo.mihx.domain.playback.PlaybackRuntimeLifecycle
 import cn.com.dcsgo.mihx.domain.repository.PlaylistResumeRepository
+import cn.com.dcsgo.mihx.player.di.ApplicationScope
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,9 @@ class AppMediaSessionService : MediaSessionService() {
     @Inject
     lateinit var playlistResumeRepository: PlaylistResumeRepository
 
+    @Inject
+    lateinit var playbackRuntimeLifecycle: PlaybackRuntimeLifecycle
+
     /** 进程级作用域:服务实例销毁后落盘协程仍需跑完,不能挂在服务自身的生命周期上。 */
     @Inject
     @ApplicationScope
@@ -51,6 +55,7 @@ class AppMediaSessionService : MediaSessionService() {
         super.onCreate()
         logger.info(TAG, "Service onCreate")
         createExoPlayer()
+        playbackRuntimeLifecycle.onServiceCreated()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -59,19 +64,27 @@ class AppMediaSessionService : MediaSessionService() {
 
     override fun onDestroy() {
         logger.info(TAG, "Service onDestroy")
-        saveCurrentPlaybackSnapshot()
-        playerListener?.let { exoPlayer?.removeListener(it) }
-        playerListener = null
-        mediaSession?.release()
-        mediaSession = null
-        exoPlayer?.release()
-        exoPlayer = null
-        super.onDestroy()
+        val finalSnapshotJob = saveCurrentPlaybackSnapshot(PlaybackSnapshotSaveMode.DESTROY)
+        try {
+            if (!awaitFinalSnapshotFlush(finalSnapshotJob)) {
+                logger.warning(TAG, "Final playback snapshot flush timed out")
+            }
+            // Service 是播放期运行时的最终所有者；ViewModel 清理不会提前走到这里。
+            playbackRuntimeLifecycle.onServiceDestroyed()
+        } finally {
+            playerListener?.let { exoPlayer?.removeListener(it) }
+            playerListener = null
+            mediaSession?.release()
+            mediaSession = null
+            exoPlayer?.release()
+            exoPlayer = null
+            super.onDestroy()
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         logger.info(TAG, "Service onTaskRemoved")
-        saveCurrentPlaybackSnapshot()
+        saveCurrentPlaybackSnapshot(PlaybackSnapshotSaveMode.TASK_REMOVED)
         super.onTaskRemoved(rootIntent)
     }
 
@@ -135,12 +148,12 @@ class AppMediaSessionService : MediaSessionService() {
     /**
      * 记录退出时的播放快照。
      *
-     * 快照(歌曲与进度)必须在调用线程同步读取——ExoPlayer 只能在其应用线程访问;而 DataStore 落盘一律
-     * 交给进程级作用域异步执行,避免 onDestroy / onTaskRemoved 在主线程上等待磁盘 IO。
+     * 快照(歌曲与进度)必须在调用线程同步读取——ExoPlayer 只能在其应用线程访问。任务移除只保存位置；
+     * 服务销毁才收尾歌单来源，并由调用方对返回的最终 Job 做有界等待。
      */
-    private fun saveCurrentPlaybackSnapshot() {
-        val player = exoPlayer ?: return
-        val songId = player.currentMediaItem?.mediaId?.toIntOrNull() ?: return
+    private fun saveCurrentPlaybackSnapshot(mode: PlaybackSnapshotSaveMode) = run {
+        val player = exoPlayer ?: return@run null
+        val songId = player.currentMediaItem?.mediaId?.toIntOrNull() ?: return@run null
         val positionMs = player.currentPosition
         logger.debug(TAG, "saveCurrentPlaybackSnapshot: song=$songId position=${positionMs}ms")
 
@@ -149,8 +162,7 @@ class AppMediaSessionService : MediaSessionService() {
                 songId = songId,
                 positionMs = positionMs,
             )
-            // 歌单续播:若当前队列来自某个歌单,记录"实际在播"的歌曲并清除来源标记
-            if (playlistResumeRepository.recordCurrentSource(songId)) {
+            if (mode.finalizePlaylistSource && playlistResumeRepository.recordCurrentSource(songId)) {
                 logger.debug(TAG, "recordPlaylistResume: song=$songId")
             }
         }

@@ -17,6 +17,8 @@ class PlaybackQueueActionPlanner(
         val clearCurrentSong: Boolean = false,
         val clearDuration: Boolean = false,
         val addedCount: Int = 0,
+        val removedSongIds: Set<Int> = emptySet(),
+        val selectCurrentSong: Boolean = false,
     )
 
     data class NextPlayState(
@@ -83,6 +85,13 @@ class PlaybackQueueActionPlanner(
         playModeBeforeNext: PlayMode?,
         isInfinitePlay: Boolean,
     ): Plan {
+        if (queue.currentSong?.id == song.id) {
+            return Plan(
+                queue = queue,
+                playbackAction = PlaybackAction.None,
+                savePlaybackState = false,
+            )
+        }
         val modeToRestore = playModeBeforeNext ?: queue.playMode
         val newQueue = QueueManager.addSongAsNext(queue, song)
         return Plan(
@@ -128,8 +137,21 @@ class PlaybackQueueActionPlanner(
     }
 
     fun removeSong(queue: PlayQueue, songId: Int): Plan {
-        val wasCurrentSong = queue.currentSong?.id == songId
-        val newQueue = QueueManager.removeSong(queue, songId)
+        return planRemoval(queue, setOf(songId))
+    }
+
+    /** 批量删除只生成一次最终队列与播放动作，复用 removeSong 的全部 occurrence 语义。 */
+    fun removeSongs(queue: PlayQueue, songIds: Collection<Int>): Plan? {
+        if (songIds.isEmpty()) return null
+        val plan = planRemoval(queue, songIds.toSet())
+        return plan.takeIf { it.queue !== queue }
+    }
+
+    private fun planRemoval(queue: PlayQueue, songIds: Set<Int>): Plan {
+        val wasCurrentSong = queue.currentSong?.id in songIds
+        val newQueue = songIds.fold(queue) { current, songId ->
+            QueueManager.removeSong(current, songId)
+        }
         return Plan(
             queue = newQueue,
             playbackAction = when {
@@ -138,6 +160,9 @@ class PlaybackQueueActionPlanner(
                 else -> PlaybackAction.PlayQueueIndex(newQueue.currentIndex)
             },
             clearCurrentSong = wasCurrentSong && newQueue.isEmpty,
+            clearDuration = wasCurrentSong,
+            removedSongIds = songIds,
+            selectCurrentSong = wasCurrentSong,
         )
     }
 

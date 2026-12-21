@@ -3,11 +3,17 @@ package cn.com.dcsgo.mihx.domain.playback
 import cn.com.dcsgo.mihx.core.model.PlayQueue
 import cn.com.dcsgo.mihx.core.model.Song
 
+enum class PlaybackStartResult {
+    STARTED,
+    PENDING_CONNECTION,
+    FAILED,
+}
+
 interface PlaybackSessionController {
     val hasCurrentMediaItem: Boolean
     val isPlaying: Boolean?
 
-    fun playQueue(plan: ControllerQueuePlan)
+    fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult
     fun prepareQueue(plan: ControllerQueuePlan, positionMs: Long)
     fun playSingle(song: Song): Boolean
     fun pause()
@@ -104,7 +110,11 @@ class PlaybackSessionCoordinator(
         // 实际播放的是过滤/重排后的 controllerQueue，按它的 startIndex 取歌，
         // 避免跟踪/统计/展示用错 queue.songs[index]（可能与实际播放曲目不一致）。
         val song = controllerQueue.songs.getOrNull(controllerQueue.startIndex) ?: return null
-        controller.playQueue(controllerQueue)
+        if (controller.playQueue(controllerQueue) != PlaybackStartResult.STARTED) {
+            // 等待连接时不预写 isPlaying/tracker；实际播放快照到达后由
+            // ControllerPlaybackStateSynchronizer.playbackStart 完成同样的启动结算。
+            return null
+        }
         val duration = controller.durationMs()
         durationTracker.startPlayback(song.id, duration)
         return PlaybackSessionResult(

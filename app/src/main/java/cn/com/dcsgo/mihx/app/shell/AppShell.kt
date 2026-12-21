@@ -1,6 +1,7 @@
 package cn.com.dcsgo.mihx.app.shell
 
 import cn.com.dcsgo.mihx.feature.playlist.SongListTemplate
+import cn.com.dcsgo.mihx.feature.user.UserSections
 import cn.com.dcsgo.mihx.navigation.AppRoutes
 
 /**
@@ -33,13 +34,16 @@ data class AppShell(
     /**
      * 「我的」页的分区顺序（L2 分区化，2026-09-29 P4）。
      *
-     * 空列表 = 未指定 → 由页面回落到改造前的写死顺序（行为零变化）。
+     * 缺省 = [UserSections.DEFAULT_ORDER]（改造前的写死顺序，行为零变化）。
      * 元素是**页面自己认识的分区 key**（见 `feature/user` 的 `UserSections`）。
+     *
+     * 这里**不允许**出现空列表：空列表会让「我的」页一个分区都不渲染（整页空白）。
+     * 未指定分区顺序时由 [SkinShellResolver] 归一化成默认顺序再落到这里。
      *
      * 放在这里而不是让 AppNavHost 去读描述，是为了保持 AppNavHost 不感知皮肤模型——
      * 解析与归一化统一由 [SkinShellResolver] 完成。
      */
-    val myPageSectionOrder: List<String> = emptyList(),
+    val myPageSectionOrder: List<String> = UserSections.DEFAULT_ORDER,
     /**
      * 曲库页 songList 渲染模板（L3 行模板化，2026-09-29）。
      *

@@ -3,6 +3,7 @@ package cn.com.dcsgo.mihx.data.di
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import cn.com.dcsgo.mihx.data.local.MelodyDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.migration.LegacyJsonMigration
 import cn.com.dcsgo.mihx.data.repository.AlbumArtRepositoryAdapter
@@ -47,21 +48,29 @@ object RepositoryModule {
         @ApplicationContext context: Context,
         legacyJsonMigration: LegacyJsonMigration,
         melodyDao: MelodyDao,
-    ): MusicRepository = MusicRepository(context, legacyJsonMigration, melodyDao)
+        emotionFailureRepository: EmotionFailureRepository,
+    ): MusicRepository = MusicRepository(
+        context = context,
+        legacyJsonMigration = legacyJsonMigration,
+        melodyDao = melodyDao,
+        emotionFailureRepository = emotionFailureRepository,
+    )
 
     @Provides
     @Singleton
     fun providePlayStatsRepository(
         melodyDao: MelodyDao,
         listeningFootprintRepository: cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository,
-    ): PlayStatsRepository = PlayStatsRepository(melodyDao, listeningFootprintRepository)
+        database: MelodyDatabase,
+    ): PlayStatsRepository = PlayStatsRepository(melodyDao, listeningFootprintRepository, database)
 
     @Provides
     @Singleton
     fun provideListeningFootprintRepository(
         melodyDao: MelodyDao,
+        database: MelodyDatabase,
     ): cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository =
-        cn.com.dcsgo.mihx.data.repository.ListeningFootprintRepository(melodyDao)
+        cn.com.dcsgo.mihx.data.repository.ListeningFootprintRepository(melodyDao, database)
 
     @Provides
     @Singleton

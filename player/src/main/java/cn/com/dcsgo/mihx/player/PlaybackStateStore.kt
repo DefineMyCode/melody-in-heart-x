@@ -3,6 +3,7 @@ package cn.com.dcsgo.mihx.player
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -98,6 +99,7 @@ class PlaybackStateStore(
                 // 显式清空（用户清队列/结束播放）走 clearPlaybackState()，语义不受影响。
                 var wroteSomething = false
                 store.edit { preferences ->
+                    mergeLegacyPlaybackState(preferences)
                     // m-15 复审（2026-11-21）：仅在「没有任何既有队列快照」时清理三个会话标记。
                     // 有既有快照时，这一拍通常来自 UI/ViewModel 重建窗口——队列尚未恢复、
                     // 服务端仍在播放，内存态 isInfinitePlay/isExplorePlay 的 false 只是默认值。
@@ -203,8 +205,8 @@ class PlaybackStateStore(
         // 两次挂起读取之间状态可能变化（其他写入者改了队列 JSON）。
         // 修复：把读取合并进 store.edit 闭包，读取与写入在同一原子事务内完成。
         store.edit { preferences ->
+            mergeLegacyPlaybackState(preferences)
             val existingQueueJson = preferences[PlaybackStateKeys.PLAY_QUEUE_JSON]
-                ?: legacyPrefs?.getString(KEY_PLAY_QUEUE_JSON, null)
                 ?: serializer.encodeQueue(PlayQueue(songs = emptyList(), currentIndex = -1))
             preferences[PlaybackStateKeys.PLAY_QUEUE_JSON] = existingQueueJson
             preferences[PlaybackStateKeys.CURRENT_SONG_ID] = songId
@@ -303,6 +305,30 @@ class PlaybackStateStore(
     }
 
     private suspend fun currentPreferences(): Preferences = store.data.first()
+
+    private fun mergeLegacyPlaybackState(preferences: MutablePreferences) {
+        val legacy = legacyPrefs ?: return
+        if (preferences[PlaybackStateKeys.PLAY_QUEUE_JSON] == null) {
+            legacy.getString(KEY_PLAY_QUEUE_JSON, null)?.let {
+                preferences[PlaybackStateKeys.PLAY_QUEUE_JSON] = it
+            }
+        }
+        if (preferences[PlaybackStateKeys.PLAY_POSITION_MS] == null && legacy.contains(KEY_PLAY_POSITION_MS)) {
+            preferences[PlaybackStateKeys.PLAY_POSITION_MS] =
+                legacy.getLong(KEY_PLAY_POSITION_MS, 0L).coerceAtLeast(0L)
+        }
+        if (preferences[PlaybackStateKeys.IS_INFINITE_PLAY] == null && legacy.contains(KEY_IS_INFINITE_PLAY)) {
+            preferences[PlaybackStateKeys.IS_INFINITE_PLAY] = legacy.getBoolean(KEY_IS_INFINITE_PLAY, false)
+        }
+        if (preferences[PlaybackStateKeys.INFINITE_PLAYED_IDS] == null) {
+            legacy.getString(KEY_INFINITE_PLAYED_IDS, null)?.let {
+                preferences[PlaybackStateKeys.INFINITE_PLAYED_IDS] = it
+            }
+        }
+        if (preferences[PlaybackStateKeys.CURRENT_SONG_ID] == null && legacy.contains(KEY_CURRENT_SONG_ID)) {
+            preferences[PlaybackStateKeys.CURRENT_SONG_ID] = legacy.getInt(KEY_CURRENT_SONG_ID, -1)
+        }
+    }
 
     private fun clearLegacyPrefs() {
         legacyPrefs?.edit()

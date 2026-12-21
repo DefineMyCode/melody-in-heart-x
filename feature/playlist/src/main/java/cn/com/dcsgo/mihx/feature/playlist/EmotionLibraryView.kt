@@ -301,7 +301,7 @@ fun EmotionLibraryView(
             ) {
                 Text(
                     text = if (selectedSongs.isNotEmpty()) {
-                        "已选 ${selection.selectedIds.size} 首 · 共 ${formatDurationTime(selectedSongs.sumOf { it.durationMs })}"
+                        "已选 ${selectedSongs.size} 首 · 共 ${formatDurationTime(selectedSongs.sumOf { it.durationMs })}"
                     } else {
                         "已选 ${selection.selectedIds.size} 首"
                     },
@@ -319,7 +319,7 @@ fun EmotionLibraryView(
                     Text(if (selection.isAllSelected(filteredSongs)) "取消全选" else "全选")
                 }
                 TextButton(
-                    enabled = selection.selectedIds.isNotEmpty(),
+                    enabled = selectedSongs.isNotEmpty(),
                     onClick = { showBatchDialog = true },
                 ) {
                     Text("添加到歌单")

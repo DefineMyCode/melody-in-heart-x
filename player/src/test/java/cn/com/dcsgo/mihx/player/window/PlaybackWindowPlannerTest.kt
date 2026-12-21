@@ -55,6 +55,20 @@ class PlaybackWindowPlannerTest {
         assertEquals(0, state?.controllerStartIndex)
     }
 
+    @Test
+    fun planKeepsOriginalQueueIndicesForDuplicateOccurrences() {
+        val duplicateSongs = listOf(1, 2, 2, 3).map { id ->
+            Song(id = id, title = "Song $id", artist = "Artist")
+        }
+        val queue = PlayQueue().setQueue(duplicateSongs, startIndex = 2)
+
+        val state = testPlanner(previousCount = 1, nextCount = 1).plan(queue)
+
+        assertEquals(listOf(2, 2, 3), state?.songs?.map { it.id })
+        assertEquals(listOf(1, 2, 3), state?.controllerQueueIndices)
+        assertEquals(1, state?.controllerStartIndex)
+    }
+
     private fun testPlanner(
         previousCount: Int = PlaybackWindowPlanner.DEFAULT_PREVIOUS_COUNT,
         nextCount: Int = PlaybackWindowPlanner.DEFAULT_NEXT_COUNT,

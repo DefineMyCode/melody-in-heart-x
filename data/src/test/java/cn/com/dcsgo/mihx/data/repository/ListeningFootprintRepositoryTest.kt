@@ -5,9 +5,15 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import cn.com.dcsgo.mihx.data.local.MelodyDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
+import cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity
 import cn.com.dcsgo.mihx.data.local.entity.PlaybackEventEntity
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -136,5 +142,67 @@ class ListeningFootprintRepositoryTest {
         assertNotNull("播放结算应触发 2026 年度结算写入", y2026)
         assertTrue("应已冻结", y2026!!.frozenAtMs != null)
         assertEquals(2_000_000L, y2026.totalDurationMs)
+    }
+
+    @Test
+    fun concurrentSessionsAndSettlementKeepLifetimeEqualToEvents() = runBlocking {
+        val fixedNow = at(2026, 6, 15, 12)
+        val repo = ListeningFootprintRepository(dao, db) { fixedNow }
+        val playStats = PlayStatsRepository(dao, repo, db)
+        val sessionCount = 20
+
+        coroutineScope {
+            val settlement = async(Dispatchers.IO) { repo.ensureUpToDate() }
+            val recordings = (1..sessionCount).map { index ->
+                async(Dispatchers.IO) {
+                    playStats.recordPlaybackSession(
+                        songId = 1,
+                        startedAtMs = fixedNow - index,
+                        durationMs = 1_000L,
+                        isEffectivePlay = true,
+                    )
+                }
+            }
+            settlement.await()
+            recordings.awaitAll()
+        }
+
+        val expectedDuration = sessionCount * 1_000L
+        assertEquals(expectedDuration, dao.totalDurationBetween(0L, Long.MAX_VALUE))
+        assertEquals(expectedDuration, dao.listeningLifetime()!!.totalDurationMs)
+        val currentYear = dao.listeningYearStat(2026)!!
+        assertEquals(expectedDuration, currentYear.totalDurationMs)
+        assertEquals(sessionCount, currentYear.effectivePlayCount)
+    }
+
+    @Test
+    fun cancellationDuringSettlementPropagatesAndRollsBackSession() = runBlocking {
+        dao.upsertListeningLifetime(ListeningLifetimeEntity(totalDurationMs = 0L))
+        val cancellingRepository = object : cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository {
+            override suspend fun loadFootprint(
+                currentYear: Int,
+            ): cn.com.dcsgo.mihx.domain.repository.ListeningFootprint = error("not used")
+
+            override suspend fun ensureUpToDate() {
+                throw CancellationException("cancel during settlement")
+            }
+        }
+        val playStats = PlayStatsRepository(dao, cancellingRepository, db)
+        var cancelled = false
+
+        try {
+            playStats.recordPlaybackSession(
+                songId = 1,
+                startedAtMs = at(2026, 6, 15, 12),
+                durationMs = 1_000L,
+                isEffectivePlay = true,
+            )
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+
+        assertTrue("取消异常必须传播给调用者", cancelled)
+        assertEquals(0L, dao.totalDurationBetween(0L, Long.MAX_VALUE))
+        assertEquals(0L, dao.listeningLifetime()!!.totalDurationMs)
     }
 }

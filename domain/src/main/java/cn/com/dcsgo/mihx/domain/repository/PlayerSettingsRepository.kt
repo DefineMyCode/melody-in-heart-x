@@ -16,6 +16,38 @@ import kotlinx.coroutines.flow.Flow
  * - 读取方要么 collect 对应 Flow，要么在挂起上下文 `first()` 取瞬时值；
  * - Compose 里用 `stateIn/collectAsState`，stateIn 的占位初值只影响首帧。
  */
+/**
+ * 设置值的归一化边界（R-82）。
+ *
+ * 读写两侧统一走这里：损坏的存储值（NaN、越界、0 分钟目标）不会流到 UI，
+ * 也不会把非法值写回磁盘。
+ */
+object PlayerSettingsValueRange {
+    /** 歌词字号缩放的产品区间（与歌词页 +/- 步进一致） */
+    const val MIN_LYRIC_FONT_SCALE = 0.7f
+    const val MAX_LYRIC_FONT_SCALE = 1.8f
+    const val DEFAULT_LYRIC_FONT_SCALE = 1f
+
+    /**
+     * 每日听歌目标（分钟）的产品区间。
+     *
+     * **0 是有意义的取值**：产品语义是「取消每日听歌时长目标」，不是非法值，
+     * 因此下界取 0；负数视为非法，钳到 0。
+     */
+    const val MIN_DAILY_LISTENING_GOAL_MINUTES = 0
+    const val MAX_DAILY_LISTENING_GOAL_MINUTES = 1440
+    const val DEFAULT_DAILY_LISTENING_GOAL_MINUTES = 120
+
+    /** 字号归一化：非有限值回落默认值，其余钳到产品区间 */
+    fun normalizeLyricFontScale(scale: Float): Float =
+        if (!scale.isFinite()) DEFAULT_LYRIC_FONT_SCALE
+        else scale.coerceIn(MIN_LYRIC_FONT_SCALE, MAX_LYRIC_FONT_SCALE)
+
+    /** 目标分钟归一化：钳到产品区间（0 = 不设目标，负数按 0 处理） */
+    fun normalizeDailyListeningGoalMinutes(minutes: Int): Int =
+        minutes.coerceIn(MIN_DAILY_LISTENING_GOAL_MINUTES, MAX_DAILY_LISTENING_GOAL_MINUTES)
+}
+
 interface PlayerSettingsRepository {
     val themeMode: Flow<ThemeMode>
     val themeVariant: Flow<ThemeVariant>
@@ -41,6 +73,12 @@ interface PlayerSettingsRepository {
     val sleepTimerPlayLastSong: Flow<Boolean>
     suspend fun setSleepTimerEndAtMs(endAtMs: Long)
     suspend fun setSleepTimerPlayLastSong(enabled: Boolean)
+
+    /** 组合写入；数据层应覆盖为单事务，默认实现仅保留测试/其他实现的源码兼容性。 */
+    suspend fun setSleepTimer(endAtMs: Long, playLastSong: Boolean) {
+        setSleepTimerEndAtMs(endAtMs)
+        setSleepTimerPlayLastSong(playLastSong)
+    }
 
     /** 情绪批扫手动暂停（详情页可暂停/继续） */
     val emotionScanPaused: Flow<Boolean>

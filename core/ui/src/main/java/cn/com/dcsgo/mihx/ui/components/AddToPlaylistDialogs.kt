@@ -165,17 +165,16 @@ fun BatchAddToPlaylistDialog(
                 PlaylistCreateInlineSection(
                     showCreateInput = showCreateInput,
                     newPlaylistName = newPlaylistName,
+                    existingNames = playlists.map { it.name },
                     onShowCreateChange = { showCreateInput = it },
                     onNameChange = { newPlaylistName = it },
-                    onCreate = {
-                        val name = newPlaylistName.trim()
-                        if (name.isNotBlank()) {
-                            val newPlaylist = onCreatePlaylist(name)
-                            if (newPlaylist != null) {
-                                onSelectPlaylist(newPlaylist)
-                            }
-                            newPlaylistName = ""
-                            showCreateInput = false
+                    onCreate = { name ->
+                        val newPlaylist = onCreatePlaylist(name)
+                        if (newPlaylist != null) {
+                            onSelectPlaylist(newPlaylist)
+                            true
+                        } else {
+                            false
                         }
                     },
                     onCancel = {
@@ -291,17 +290,16 @@ fun SingleSongAddToPlaylistDialog(
                 PlaylistCreateInlineSection(
                     showCreateInput = showCreateInput,
                     newPlaylistName = newPlaylistName,
+                    existingNames = playlists.map { it.name },
                     onShowCreateChange = { showCreateInput = it },
                     onNameChange = { newPlaylistName = it },
-                    onCreate = {
-                        val name = newPlaylistName.trim()
-                        if (name.isNotBlank()) {
-                            val newPlaylist = onCreatePlaylist(name)
-                            if (newPlaylist != null) {
-                                onSelectPlaylist(newPlaylist)
-                            }
-                            newPlaylistName = ""
-                            showCreateInput = false
+                    onCreate = { name ->
+                        val newPlaylist = onCreatePlaylist(name)
+                        if (newPlaylist != null) {
+                            onSelectPlaylist(newPlaylist)
+                            true
+                        } else {
+                            false
                         }
                     },
                     onCancel = {
@@ -325,11 +323,13 @@ fun SingleSongAddToPlaylistDialog(
 internal fun PlaylistCreateInlineSection(
     showCreateInput: Boolean,
     newPlaylistName: String,
+    existingNames: Collection<String>,
     onShowCreateChange: (Boolean) -> Unit,
     onNameChange: (String) -> Unit,
-    onCreate: () -> Unit,
+    onCreate: (String) -> Boolean,
     onCancel: () -> Unit,
 ) {
+    val duplicateName = isDuplicatePlaylistName(newPlaylistName, existingNames)
     if (showCreateInput) {
         Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
@@ -337,6 +337,10 @@ internal fun PlaylistCreateInlineSection(
             onValueChange = onNameChange,
             placeholder = { Text("歌单名称", style = MaterialTheme.typography.bodyMedium) },
             singleLine = true,
+            isError = duplicateName,
+            supportingText = {
+                if (duplicateName) Text("已存在同名歌单，请换一个名称")
+            },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -351,8 +355,13 @@ internal fun PlaylistCreateInlineSection(
                 Text("取消")
             }
             FilledTonalButton(
-                onClick = onCreate,
-                enabled = newPlaylistName.trim().isNotBlank()
+                onClick = {
+                    if (onCreate(newPlaylistName.trim())) {
+                        onNameChange("")
+                        onShowCreateChange(false)
+                    }
+                },
+                enabled = newPlaylistName.trim().isNotBlank() && !duplicateName
             ) {
                 Text("创建并添加")
             }

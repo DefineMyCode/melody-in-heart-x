@@ -311,6 +311,47 @@ class SongEmotionsRepositoryTest {
     }
 
     @Test
+    fun `upsert rolls back insert when model update fails`() = runBlocking {
+        val transactionalRepository = SongEmotionsRepository(db.melodyDao(), db)
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_emotion_update BEFORE UPDATE ON song_emotions " +
+                "WHEN NEW.songId = 77 BEGIN SELECT RAISE(ABORT, 'update failed'); END",
+        )
+
+        val result = runCatching { transactionalRepository.upsert(emotion(songId = 77)) }
+
+        assertTrue(result.isFailure)
+        assertNull(db.melodyDao().songEmotion(77))
+    }
+
+    @Test
+    fun `clearCorrection keeps zero-window model analysis`() = runBlocking {
+        repository.upsert(emotion(songId = 9, curve = emptyList()))
+        repository.saveCorrection(9, listOf("emo"), edited = true)
+
+        repository.clearCorrection(9)
+
+        val row = repository.get(9)
+        assertNotNull(row)
+        assertEquals(MODEL_VERSION, row?.modelVersion)
+        assertEquals(emptyList<String>(), row?.userTags)
+    }
+
+    @Test
+    fun `clearCorrection rolls back cleared tags when conditional delete fails`() = runBlocking {
+        repository.saveCorrection(10, listOf("emo"), edited = null)
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_emotion_delete BEFORE DELETE ON song_emotions " +
+                "WHEN OLD.songId = 10 BEGIN SELECT RAISE(ABORT, 'delete failed'); END",
+        )
+
+        val failure = runCatching { repository.clearCorrection(10) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertEquals(listOf("emo"), repository.get(10)?.userTags)
+    }
+
+    @Test
     fun `curve round-trips through flat json`() = runBlocking {
         val curve = listOf(0.1f to -0.2f, 0.33f to 0.44f, -0.5f to 0.6f)
 

@@ -79,6 +79,37 @@ class ControllerPlaybackStateSynchronizerTest {
     }
 
     @Test
+    fun syncUsesControllerWindowIndexForDuplicateOccurrence() {
+        val duplicateSynchronizer = ControllerPlaybackStateSynchronizer(
+            sameNameSongs = { song, songs -> songs.filter { it.groupKey == song.groupKey } },
+            isPlayable = { true },
+        )
+        val queuedSongs = songs(1, 2, 2, 3)
+        val state = playbackState(
+            songs = queuedSongs,
+            queue = PlayQueue().setQueue(queuedSongs, startIndex = 1),
+            currentSong = queuedSongs[1],
+        )
+
+        val result = duplicateSynchronizer.sync(
+            current = state,
+            snapshot = ControllerPlaybackSnapshot(
+                mediaId = "2",
+                isPlaying = false,
+                isBuffering = false,
+                currentPositionMs = 0L,
+                durationMs = 100L,
+                controllerMediaItemIndex = 2,
+                controllerMediaItemCount = 4,
+            ),
+            trackedSongId = 2,
+        )
+
+        assertEquals(2, result.state.playQueue.currentIndex)
+        assertEquals(2, result.state.currentSong?.id)
+    }
+
+    @Test
     fun isPlayingTransitionIgnoresBufferingPause() {
         val bufferingPause = synchronizer.isPlayingTransition(
             previousIsPlaying = true,

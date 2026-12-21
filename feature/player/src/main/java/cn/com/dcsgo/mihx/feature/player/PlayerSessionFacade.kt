@@ -16,6 +16,10 @@ class PlayerSessionFacade(
     private val updateSameNameSongs: (Song) -> Unit,
     private val savePlaybackState: () -> Unit,
     private val onPlaybackStateChanged: () -> Unit = {},
+    /** seek 后把播放态校正为「正在播放」时调用：让时长 tracker 恢复累计。 */
+    private val onPlaybackResumed: () -> Unit = {},
+    /** seek 后把播放态校正为「已暂停」时调用：让时长 tracker 停止累计。 */
+    private val onPlaybackPaused: () -> Unit = {},
     private val scheduleAfterSeek: (() -> Unit) -> Unit,
     private val log: (String) -> Unit,
 ) {
@@ -97,10 +101,16 @@ class PlayerSessionFacade(
     private fun syncIsPlayingAfterSeek() {
         scheduleAfterSeek {
             val actualIsPlaying = seekCoordinator.syncedIsPlayingAfterSeek()
-            if (actualIsPlaying != null) {
-                log("syncIsPlayingAfterSeek: fixing isPlaying ${state().isPlaying} -> $actualIsPlaying")
-                updateState { it.copy(isPlaying = actualIsPlaying) }
-            }
+            if (actualIsPlaying == null) return@scheduleAfterSeek
+            val previous = state().isPlaying
+            if (actualIsPlaying == previous) return@scheduleAfterSeek
+            log("syncIsPlayingAfterSeek: fixing isPlaying $previous -> $actualIsPlaying")
+            updateState { it.copy(isPlaying = actualIsPlaying) }
+            // 播放态发生**跃变**后必须同步两件事（R-28）：
+            // 1) 进度 ticker —— 否则 UI 显示「在播」但进度与自动保存一直冻结；
+            // 2) 时长 tracker —— 否则恢复播放后播放时长不再累计。
+            onPlaybackStateChanged()
+            if (actualIsPlaying) onPlaybackResumed() else onPlaybackPaused()
         }
     }
 }

@@ -72,6 +72,8 @@ internal fun AppRootScaffold(
         onNextClick = playerViewModel::playNext,
         // 双页样式、队列为空:入口条触发随心播放(逻辑与播放页 FAB 同源,照抄 NowPlayingSurface)。
         onLuckyPlayClick = {
+            // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
+            playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
             playerViewModel.playRandomQueue { started, moodSlotName ->
                 if (started) {
                     // 情境化随心播放归因(§4.5):让"这首歌为什么被选中"可解释
@@ -82,7 +84,6 @@ internal fun AppRootScaffold(
                     toastHost.showToast("还没有可播放的音乐，请先导入歌曲吧~")
                 }
             }
-            playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
         },
         onNavigateToHome = {
             // P3：抽屉型骨架没有"播放页 Tab"，迷你条点击的语义变成"拉起抽屉"；

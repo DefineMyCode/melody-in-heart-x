@@ -103,8 +103,9 @@ fun MoodSlotEditDialog(
 
     // 评审 2026-10-27 · M-15：记忆化。
     // 原先每次重组都重算，而 `name` 绑在 OutlinedTextField 上 → **每敲一个字**
-    // 就做一次全库匹配扫描。现在只在词条集合变化时重算（打字不改变词条 → 不重算）。
-    val poolStats = remember(tags, excludedTags) {
+    // 就做一次全库匹配扫描。现在只在词条集合或统计版本变化时重算（打字不会改变这些键）。
+    val poolStatsVersion = MoodPoolStatsVersion(tagCounts, librarySize)
+    val poolStats = remember(tags, excludedTags, poolStatsVersion) {
         if (tags.isEmpty() && excludedTags.isEmpty()) {
             MoodPoolStats(0, 0, 0)
         } else {

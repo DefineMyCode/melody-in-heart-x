@@ -45,6 +45,8 @@ internal class PlayerPlaybackSessionGraph(
         updateSameNameSongs = updateSameNameSongs,
         savePlaybackState = savePlaybackState,
         onPlaybackStateChanged = onPlaybackStateChanged,
+        onPlaybackResumed = durationTracker::resumePlayback,
+        onPlaybackPaused = durationTracker::pausePlayback,
         scheduleAfterSeek = { task ->
             scope.launch {
                 delay(500)

@@ -90,11 +90,11 @@ class BluetoothStateManager(private val context: Context) {
             when (proxy) {
                 is BluetoothA2dp -> {
                     bluetoothA2dp = proxy
-                    updateA2dpState()
+                    updateProfileStates()
                 }
                 is BluetoothHeadset -> {
                     bluetoothHeadset = proxy
-                    updateHfpState()
+                    updateProfileStates()
                 }
             }
         }
@@ -240,69 +240,72 @@ class BluetoothStateManager(private val context: Context) {
     }
 
     private fun handleDeviceDisconnected(device: BluetoothDevice) {
-        _stateFlow.value = _stateFlow.value.copy(
-            connectedDeviceName = null,
-            connectedDeviceType = DeviceType.UNKNOWN,
-            isA2dpConnected = false,
-            isHfpConnected = false,
-            audioQuality = AudioQuality.NORMAL,
-            signalStrength = SignalStrength.UNKNOWN
-        )
-
-        onBluetoothStateChanged?.invoke(_stateFlow.value)
-        AppLog.info(TAG, "Bluetooth device disconnected")
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun updateProfileStates() {
-        if (!hasBluetoothConnectPermission()) return
-        updateA2dpState()
-        updateHfpState()
+        // ACL 只表示某条物理链路断开；A2DP/HFP 必须分别按 profile 的实际设备集合重查。
+        updateProfileStates()
+        AppLog.info(TAG, "Bluetooth device disconnected: $device")
     }
 
     @SuppressLint("MissingPermission", "NewApi")
-    private fun updateA2dpState() {
+    private fun updateProfileStates() {
         if (!hasBluetoothConnectPermission()) return
-        val a2dp = bluetoothA2dp ?: return
-
-        try {
-            val connectedDevices = a2dp.connectedDevices
-            val isConnected = connectedDevices.isNotEmpty()
-
-            _stateFlow.value = _stateFlow.value.copy(isA2dpConnected = isConnected)
-
-            if (isConnected) {
-                val device = connectedDevices.first()
-                val quality = detectAudioQuality(device, a2dp)
-                _stateFlow.value = _stateFlow.value.copy(
-                    audioQuality = quality,
-                    connectedDeviceName = device.name ?: device.alias ?: "Unknown"
-                )
-                onAudioQualityChanged?.invoke(quality)
-            } else {
-                _stateFlow.value = _stateFlow.value.copy(
-                    audioQuality = AudioQuality.NORMAL,
-                    signalStrength = SignalStrength.UNKNOWN
-                )
-            }
-
-            onBluetoothStateChanged?.invoke(_stateFlow.value)
+        val a2dpDevices = try {
+            bluetoothA2dp?.connectedDevices
         } catch (e: Exception) {
-            AppLog.error(TAG, "Failed to update A2DP state", e)
+            AppLog.error(TAG, "Failed to query A2DP devices", e)
+            null
         }
+        val hfpDevices = try {
+            bluetoothHeadset?.connectedDevices
+        } catch (e: Exception) {
+            AppLog.error(TAG, "Failed to query HFP devices", e)
+            null
+        }
+        val current = _stateFlow.value
+        val reduced = reduceBluetoothProfileState(
+            currentDeviceName = current.connectedDeviceName,
+            currentA2dpConnected = current.isA2dpConnected,
+            currentHfpConnected = current.isHfpConnected,
+            a2dpDeviceNames = a2dpDevices?.map(::deviceDisplayName),
+            hfpDeviceNames = hfpDevices?.map(::deviceDisplayName),
+        )
+        val selectedDevice = (a2dpDevices.orEmpty() + hfpDevices.orEmpty()).firstOrNull {
+            deviceDisplayName(it) == reduced.connectedDeviceName
+        }
+        val qualityDevice = a2dpDevices?.firstOrNull {
+            deviceDisplayName(it) == reduced.connectedDeviceName
+        } ?: a2dpDevices?.firstOrNull()
+        val audioQuality = when {
+            !reduced.isA2dpConnected -> AudioQuality.NORMAL
+            qualityDevice != null && bluetoothA2dp != null -> {
+                detectAudioQuality(qualityDevice, bluetoothA2dp!!)
+            }
+            else -> current.audioQuality
+        }
+
+        _stateFlow.value = current.copy(
+            isA2dpConnected = reduced.isA2dpConnected,
+            isHfpConnected = reduced.isHfpConnected,
+            connectedDeviceName = reduced.connectedDeviceName,
+            connectedDeviceType = when {
+                selectedDevice != null -> detectDeviceType(selectedDevice)
+                reduced.connectedDeviceName == current.connectedDeviceName -> current.connectedDeviceType
+                else -> DeviceType.UNKNOWN
+            },
+            audioQuality = audioQuality,
+            signalStrength = if (reduced.isA2dpConnected) current.signalStrength else SignalStrength.UNKNOWN,
+        )
+        if (reduced.isA2dpConnected) {
+            onAudioQualityChanged?.invoke(audioQuality)
+        }
+        onBluetoothStateChanged?.invoke(_stateFlow.value)
     }
 
     @SuppressLint("MissingPermission")
-    private fun updateHfpState() {
-        if (!hasBluetoothConnectPermission()) return
-        val headset = bluetoothHeadset ?: return
-
-        try {
-            val connectedDevices = headset.connectedDevices
-            val isConnected = connectedDevices.isNotEmpty()
-            _stateFlow.value = _stateFlow.value.copy(isHfpConnected = isConnected)
+    private fun deviceDisplayName(device: BluetoothDevice): String {
+        return try {
+            device.name ?: device.alias ?: "Unknown"
         } catch (e: Exception) {
-            AppLog.error(TAG, "Failed to update HFP state", e)
+            "Unknown"
         }
     }
 
@@ -357,10 +360,15 @@ class BluetoothStateManager(private val context: Context) {
      * 释放资源
      */
     fun release() {
-        try {
-            context.unregisterReceiver(bluetoothReceiver)
-        } catch (e: Exception) {
-            AppLog.warning(TAG, "Failed to unregister receiver", e)
+        if (receiverRegistered) {
+            try {
+                context.unregisterReceiver(bluetoothReceiver)
+            } catch (e: Exception) {
+                AppLog.warning(TAG, "Failed to unregister receiver", e)
+            } finally {
+                // 同一实例允许 initialize → release → initialize；否则下次初始化会永久短路。
+                receiverRegistered = false
+            }
         }
 
         try {
@@ -372,9 +380,11 @@ class BluetoothStateManager(private val context: Context) {
 
         bluetoothA2dp = null
         bluetoothHeadset = null
+        bluetoothAdapter = null
+        _stateFlow.value = BtState()
 
         // m-13（评审）：清空回调引用，避免持有外部 ViewModel 的 lambda 形成引用环，
-        // 释放后 BluetoothStateManager 仍被回调持有导致泄漏
+        // 释放后 BluetoothStateManager 仍被回调持有导致泄漏；再次 initialize 时由 Coordinator 接回。
         onBluetoothStateChanged = null
         onAudioQualityChanged = null
 

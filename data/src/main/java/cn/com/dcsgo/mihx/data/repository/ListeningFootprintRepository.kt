@@ -1,6 +1,8 @@
 package cn.com.dcsgo.mihx.data.repository
 
+import androidx.room.withTransaction
 import cn.com.dcsgo.mihx.core.common.AppLog
+import cn.com.dcsgo.mihx.data.local.MelodyDatabase
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.ListeningLifetimeEntity
 import cn.com.dcsgo.mihx.data.local.entity.ListeningYearStatEntity
@@ -34,14 +36,14 @@ private const val TAG = "ListeningFootprintRepo"
  */
 class ListeningFootprintRepository(
     private val melodyDao: MelodyDao,
+    private val database: MelodyDatabase? = null,
     /** 当前时间提供器；默认取系统时钟，测试可注入固定时间以验证 12/20 边界。 */
     private val nowProvider: () -> Long = System::currentTimeMillis,
 ) : cn.com.dcsgo.mihx.domain.repository.ListeningFootprintRepository {
 
     override suspend fun loadFootprint(currentYear: Int): ListeningFootprint = withContext(Dispatchers.IO) {
-        val now = nowProvider()
         val zone = ZoneId.systemDefault()
-        ensureInitializedAndSettle(now, zone)
+        ensureUpToDateInternal()
 
         val lifetime = melodyDao.listeningLifetime()?.totalDurationMs ?: 0L
         val yearDaily = melodyDao
@@ -66,8 +68,26 @@ class ListeningFootprintRepository(
 
     override suspend fun ensureUpToDate() {
         withContext(Dispatchers.IO) {
-            ensureInitializedAndSettle(nowProvider(), ZoneId.systemDefault())
+            ensureUpToDateInternal()
         }
+    }
+
+    /** 生产路径以数据库事务保护完整的读改写；无 database 的旧测试/fake 路径保持原行为。 */
+    private suspend fun ensureUpToDateInternal() {
+        val now = nowProvider()
+        val zone = ZoneId.systemDefault()
+        if (database == null) {
+            ensureInitializedAndSettle(now, zone)
+        } else {
+            database.withTransaction {
+                ensureInitializedAndSettle(now, zone)
+            }
+        }
+    }
+
+    /** 供播放结算在既有事务中调用，避免再次进入公开入口开启嵌套事务。 */
+    internal suspend fun ensureUpToDateInTransaction() {
+        ensureInitializedAndSettle(nowProvider(), ZoneId.systemDefault())
     }
 
     /** 首次回填 + 到期年度结算补齐。 */

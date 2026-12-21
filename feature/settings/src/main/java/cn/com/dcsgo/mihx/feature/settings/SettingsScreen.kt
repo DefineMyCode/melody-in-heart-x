@@ -58,6 +58,12 @@ fun SettingsScreen(
     onDailyListeningGoalMinutesChange: (Int) -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    /**
+     * 通知权限是否已授予（R-70）。
+     *
+     * 该状态此前只被持久化而没有消费者；现在它驱动「播放通知控制」按钮的启用态与文案。
+     */
+    playbackNotificationEnabled: Boolean = false,
 ) {
     Scaffold(
         topBar = {
@@ -82,6 +88,8 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            // R-70：通知权限已授予时的按钮文案（只写一次，避免重复硬编码中文字面量）
+            val notificationGrantedLabel = "已开启"
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -106,12 +114,21 @@ fun SettingsScreen(
                     onClick = onRequestBluetoothPermission,
                     actionContentDescription = "申请蓝牙权限",
                 )
+                // R-70：这个开关过去只被持久化、没有任何消费者，文案还写着
+                // 「已开启播放通知控制」——实际上它只是**通知权限**的记录。
+                // 现在用它驱动按钮状态：已授权时按钮显示「已开启」并禁用。
+                // （「已开启」只写一次，避免无谓地增加硬编码中文字面量计数。）
                 SettingsActionButton(
                     title = "播放通知控制",
                     description = "在通知栏显示后台播放控制",
-                    actionText = "申请通知权限",
+                    actionText = if (playbackNotificationEnabled) notificationGrantedLabel else "申请通知权限",
                     onClick = onRequestNotificationPermission,
-                    actionContentDescription = "申请通知权限",
+                    actionContentDescription = if (playbackNotificationEnabled) {
+                        notificationGrantedLabel
+                    } else {
+                        "申请通知权限"
+                    },
+                    enabled = !playbackNotificationEnabled,
                 )
             }
         }
@@ -162,6 +179,7 @@ private fun SettingsActionButton(
     actionText: String,
     onClick: () -> Unit,
     actionContentDescription: String,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier

@@ -89,6 +89,57 @@ class PlaybackQueueActionPlannerTest {
     }
 
     @Test
+    fun addCurrentSongAsNextIsNoOpAtModelAndPlanner() {
+        val queue = PlayQueue().setQueue(songs(1, 2), startIndex = 0, mode = PlayMode.SHUFFLE)
+
+        val modelResult = queue.addSongAsNext(song(1))
+        val plan = planner.addSongAsNext(
+            queue = queue,
+            song = song(1),
+            playModeBeforeNext = null,
+            isInfinitePlay = false,
+        )
+
+        assertTrue(modelResult === queue)
+        assertTrue(plan.queue === queue)
+        assertEquals(PlaybackQueueActionPlanner.PlaybackAction.None, plan.playbackAction)
+        assertEquals(null, plan.nextPlayState)
+        assertFalse(plan.savePlaybackState)
+    }
+
+    @Test
+    fun removeSongRemovesAllDuplicatesAndAdjustsCurrentOccurrence() {
+        val queue = PlayQueue().setQueue(songs(1, 2, 2, 3), startIndex = 2)
+
+        val plan = planner.removeSong(queue, songId = 2)
+
+        assertEquals(listOf(1, 3), plan.queue.songs.map { it.id })
+        assertEquals(1, plan.queue.currentIndex)
+        assertEquals(PlaybackQueueActionPlanner.PlaybackAction.PlayQueueIndex(1), plan.playbackAction)
+    }
+
+    @Test
+    fun removeSongsRemovesAllIdsAndDuplicateOccurrencesInOnePlan() {
+        val queue = PlayQueue().setQueue(songs(1, 2, 2, 3, 4), startIndex = 2)
+
+        val plan = planner.removeSongs(queue, songIds = listOf(2, 4))
+
+        assertEquals(listOf(1, 3), plan?.queue?.songs?.map { it.id })
+        assertEquals(1, plan?.queue?.currentIndex)
+        assertEquals(PlaybackQueueActionPlanner.PlaybackAction.PlayQueueIndex(1), plan?.playbackAction)
+        assertEquals(setOf(2, 4), plan?.removedSongIds)
+        assertTrue(plan?.selectCurrentSong == true)
+        assertTrue(plan?.clearDuration == true)
+    }
+
+    @Test
+    fun removeSongsReturnsNullWhenNoQueueItemMatches() {
+        val queue = PlayQueue().setQueue(songs(1, 2), startIndex = 0)
+
+        assertEquals(null, planner.removeSongs(queue, songIds = listOf(9)))
+    }
+
+    @Test
     fun addSongsAsNextMovesExistingSongsAndDeduplicatesInput() {
         val queue = PlayQueue().setQueue(songs(1, 2, 3, 4), startIndex = 1, mode = PlayMode.SHUFFLE)
 

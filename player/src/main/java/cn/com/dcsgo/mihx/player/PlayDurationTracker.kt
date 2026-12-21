@@ -40,6 +40,8 @@ class PlayDurationTracker(
     private val quickSkipRepository: QuickSkipRepository,
     // 测试可注入的 tick 间隔（生产恒为 UPDATE_INTERVAL_MS，1s 粒度足够）
     private val updateIntervalMs: Long = UPDATE_INTERVAL_MS,
+    private val monotonicNowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val wallClockNowMs: () -> Long = { System.currentTimeMillis() },
 ) : PlaybackDurationMonitor {
 
     // 协程作用域，用于在后台线程中计时。
@@ -99,6 +101,7 @@ class PlayDurationTracker(
      *                        被杀前已播的部分计入累计，避免"听完整首却因计时器归零不计数"；
      *                        正常从头播放为 0
      */
+    @Synchronized
     override fun startPlayback(songId: Int, durationMs: Long, initialPlayedMs: Long) {
         // release 之后 tracker 生命周期已结束，不再启动新的计时循环
         if (released) return
@@ -110,7 +113,7 @@ class PlayDurationTracker(
         currentSongId = songId
         currentSongDurationMs = durationMs
         currentPlayDurationMs.set(initialPlayedMs.coerceIn(0L, durationMs.coerceAtLeast(0L)))
-        lastUpdateTimeMs.set(System.currentTimeMillis())
+        lastUpdateTimeMs.set(monotonicNowMs())
         isPlaying.set(true)
 
         // 原始播放次数 +1 移到 IO 协程，避免在主线程（Media3 监听器）上阻塞。
@@ -132,7 +135,9 @@ class PlayDurationTracker(
     /**
      * 暂停播放
      */
+    @Synchronized
     override fun pausePlayback() {
+        accumulateUntil(monotonicNowMs())
         isPlaying.set(false)
         AppLog.debug(TAG, "暂停播放，当前累计时长=${currentPlayDurationMs.get()}ms")
     }
@@ -140,8 +145,9 @@ class PlayDurationTracker(
     /**
      * 恢复播放
      */
+    @Synchronized
     override fun resumePlayback() {
-        lastUpdateTimeMs.set(System.currentTimeMillis())
+        lastUpdateTimeMs.set(monotonicNowMs())
         isPlaying.set(true)
         AppLog.debug(TAG, "恢复播放")
     }
@@ -151,6 +157,7 @@ class PlayDurationTracker(
      */
     @Synchronized
     override fun stopPlayback() {
+        accumulateUntil(monotonicNowMs())
         isPlaying.set(false)
         isTracking.set(false)
 
@@ -231,13 +238,24 @@ class PlayDurationTracker(
 
         // 记录本次播放会话（供今日/本周/本月统计聚合）
         if (totalDuration > 0L) {
-            val startedAtMs = System.currentTimeMillis() - totalDuration
+            val startedAtMs = wallClockNowMs() - totalDuration
             playStatsRepository.recordPlaybackSession(
                 songId = songId,
                 startedAtMs = startedAtMs,
                 durationMs = totalDuration,
                 isEffectivePlay = isEffective,
             )
+        }
+    }
+
+    /** 与所有播放状态边界共用对象锁，保证“检查状态、累计、推进基准”整体原子。 */
+    @Synchronized
+    private fun accumulateUntil(nowMs: Long) {
+        if (!isPlaying.get() || isSeeking.get()) return
+        val elapsedMs = nowMs - lastUpdateTimeMs.get()
+        if (elapsedMs > 0L) {
+            currentPlayDurationMs.addAndGet(elapsedMs)
+            lastUpdateTimeMs.set(nowMs)
         }
     }
 
@@ -250,16 +268,7 @@ class PlayDurationTracker(
                 activeTrackingLoops.incrementAndGet()
                 try {
                     while (isTracking.get()) {
-                        if (isPlaying.get() && !isSeeking.get()) {
-                            val currentTime = System.currentTimeMillis()
-                            val elapsedTime = currentTime - lastUpdateTimeMs.get()
-
-                            if (elapsedTime > 0) {
-                                currentPlayDurationMs.addAndGet(elapsedTime)
-                                lastUpdateTimeMs.set(currentTime)
-                            }
-                        }
-
+                        accumulateUntil(monotonicNowMs())
                         delay(updateIntervalMs)
                     }
                 } finally {
@@ -296,7 +305,9 @@ class PlayDurationTracker(
     /**
      * 标记开始拖动进度条
      */
+    @Synchronized
     override fun startSeeking() {
+        accumulateUntil(monotonicNowMs())
         isSeeking.set(true)
         AppLog.debug(TAG, "开始拖动进度条")
     }
@@ -304,10 +315,11 @@ class PlayDurationTracker(
     /**
      * 标记结束拖动进度条
      */
+    @Synchronized
     override fun endSeeking() {
         isSeeking.set(false)
         // 重置上次更新时间，避免拖动后的时间被计入
-        lastUpdateTimeMs.set(System.currentTimeMillis())
+        lastUpdateTimeMs.set(monotonicNowMs())
         AppLog.debug(TAG, "结束拖动进度条")
     }
 

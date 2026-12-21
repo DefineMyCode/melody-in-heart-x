@@ -14,11 +14,13 @@ import cn.com.dcsgo.mihx.domain.playback.BluetoothPlaybackMonitorFactory
 import cn.com.dcsgo.mihx.domain.playback.ControllerPlaybackStateSynchronizer
 import cn.com.dcsgo.mihx.domain.playback.ExplorePlaybackPolicy
 import cn.com.dcsgo.mihx.domain.playback.PlaybackDurationMonitorFactory
+import cn.com.dcsgo.mihx.domain.importing.FolderImportResult
 import cn.com.dcsgo.mihx.domain.model.DeleteSongResult
 import cn.com.dcsgo.mihx.domain.model.DuplicateSongGroup
 import cn.com.dcsgo.mihx.domain.model.FileCheckMode
 import cn.com.dcsgo.mihx.domain.model.LocalFileValidationResult
 import cn.com.dcsgo.mihx.domain.model.SongSortMode
+import java.time.LocalDateTime
 import cn.com.dcsgo.mihx.domain.playback.ControllerQueuePlannerPort
 import cn.com.dcsgo.mihx.domain.playback.PlaybackControllerPortFactory
 import cn.com.dcsgo.mihx.domain.playback.PlaybackStateStorageFactory
@@ -40,6 +42,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -146,6 +150,9 @@ internal class PlayerRuntime(
         )
     }
 
+    // Runtime 创建时即分配代际，不能等 lazy persistenceGraph 在旧 Runtime 清理时才激活。
+    private val persistenceGeneration = PlayerPersistenceWriteGuard.shared.activate()
+
     private val persistenceGraph by lazy {
         PlayerPersistenceGraph(
             playbackStateStorageFactory = playbackStateStorageFactory,
@@ -160,6 +167,7 @@ internal class PlayerRuntime(
             },
             hasLiveSession = { liveSessionActive() },
             log = { message -> AppLog.debug(TAG, message) },
+            writerGeneration = persistenceGeneration,
         )
     }
 
@@ -181,6 +189,35 @@ internal class PlayerRuntime(
     /** 本地歌曲文件校验结果（未确认前保留，供结果页重复进入） */
     private val _validationResult = MutableStateFlow<LocalFileValidationResult?>(null)
     val validationResult: StateFlow<LocalFileValidationResult?> = _validationResult.asStateFlow()
+
+    /**
+     * 校验失败信息（R-50）。
+     *
+     * 原先校验/去重失败只写日志，屏幕上仍留着**上一次**的结果，
+     * 用户会把旧结果当成本次结果。现在失败有明确文案，页面可展示并重试。
+     */
+    private val _validationError = MutableStateFlow<String?>(null)
+    val validationError: StateFlow<String?> = _validationError.asStateFlow()
+
+    /** 本次校验的开始时间（R-50）：用于判断屏幕上的结果是本次的还是旧的。 */
+    private val _validationStartedAt = MutableStateFlow<LocalDateTime?>(null)
+    val validationStartedAt: StateFlow<LocalDateTime?> = _validationStartedAt.asStateFlow()
+
+    /** 校验结果产生时间（R-50）：旧结果必须带时间戳，避免被误读成本次结果。 */
+    private val _validationResultAt = MutableStateFlow<LocalDateTime?>(null)
+    val validationResultAt: StateFlow<LocalDateTime?> = _validationResultAt.asStateFlow()
+
+    /** 重复扫描失败信息（R-50），语义同 [validationError]。 */
+    private val _duplicateScanError = MutableStateFlow<String?>(null)
+    val duplicateScanError: StateFlow<String?> = _duplicateScanError.asStateFlow()
+
+    /** 重复扫描的开始时间（R-50）。 */
+    private val _duplicateScanStartedAt = MutableStateFlow<LocalDateTime?>(null)
+    val duplicateScanStartedAt: StateFlow<LocalDateTime?> = _duplicateScanStartedAt.asStateFlow()
+
+    /** 重复扫描结果产生时间（R-50）。 */
+    private val _duplicateScanResultAt = MutableStateFlow<LocalDateTime?>(null)
+    val duplicateScanResultAt: StateFlow<LocalDateTime?> = _duplicateScanResultAt.asStateFlow()
 
     /** 本地歌曲文件校验是否正在后台运行 */
     private val _isValidating = MutableStateFlow(false)
@@ -220,8 +257,29 @@ internal class PlayerRuntime(
     val quickSkipSongs: StateFlow<List<Song>> = _quickSkipSongs.asStateFlow()
 
     private suspend fun refreshQuickSkipSongs() {
-        runCatching { _quickSkipSongs.value = quickSkipFacade.getQuickSkipSongs() }
-            .onFailure { AppLog.warning(TAG, "refreshQuickSkipSongs failed: ${it.message}") }
+        try {
+            _quickSkipSongs.value = quickSkipFacade.getQuickSkipSongs()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            // 取消必须继续向上抛：runCatching 会吞掉它，让已释放的 Runtime 继续跑后续逻辑（R-84）。
+            throw ce
+        } catch (t: Throwable) {
+            AppLog.warning(TAG, "refreshQuickSkipSongs failed: ${t.message}")
+        }
+    }
+
+    /**
+     * 持续订阅秒切列表变化（R-47）。
+     *
+     * 播放结算自动增删（秒切达标移除、短播累计超标新增）与用户手动增删
+     * 都会经 Room 失效通知到达这里，因此 [_quickSkipSongs] 始终是最新的，
+     * 不再依赖"在每个入口记得手动刷新"这种分散时机。
+     */
+    private fun observeQuickSkipSongs() {
+        scope.launch {
+            quickSkipFacade.observeSongIds()
+                .catch { AppLog.warning(TAG, "observe quick skip songs failed: ${it.message}") }
+                .collect { refreshQuickSkipSongs() }
+        }
     }
 
     /**
@@ -306,7 +364,7 @@ internal class PlayerRuntime(
     )
     private val songDeletionFacade = PlayerSongDeletionFacade(
         songDeletionCoordinator = songDeletionCoordinator,
-        removeFromPlayQueue = ::removeFromPlayQueue,
+        removeSongsFromPlayQueue = ::removeSongsFromPlayQueue,
         refreshPlaylists = playlistFacade::refresh,
     )
     private val quickSkipFacade = PlayerQuickSkipFacade(
@@ -330,6 +388,7 @@ internal class PlayerRuntime(
         savePlaybackState = ::savePlaybackStateAsync,
         log = { message -> AppLog.debug(TAG, message) },
         planner = queueGraph.queueActionPlanner,
+        onQueueSessionChanged = { persistenceGraph.onQueueSessionChanged() },
     )
     private val controllerStateFacade = PlayerControllerStateFacade(
         state = { _uiState.value },
@@ -592,39 +651,59 @@ internal class PlayerRuntime(
         restorePlaybackState = ::restorePlaybackState,
     )
 
-    fun start() {
-        // M-5（评审 2026-10-15）：设置读取改为挂起 first()（原 4 次 runBlocking(IO) 已随
-        // domain 接口 suspend 化消失），仍在 IO 上下文执行，不阻塞主线程首帧。
+    fun start(requestServiceStart: Boolean = true) {
         scope.launch {
-            val startupSettings = withContext(dispatchers.io) {
-                StartupSettings(
-                    globalUniformRandomEnabled = playerSettingsRepository.globalUniformRandomEnabled.first(),
-                    bluetoothPlaybackMonitoringEnabled = playerSettingsRepository.bluetoothPlaybackMonitoringEnabled.first(),
-                    playbackNotificationEnabled = playerSettingsRepository.playbackNotificationEnabled.first(),
-                    dailyListeningGoalMinutes = playerSettingsRepository.dailyListeningGoalMinutes.first(),
-                    // N-3：启动时读一次增强模式，之后由 observeMoodSlotCaches 的订阅保持新鲜。
-                    // 先读一次是为了消除「用户点『随心播放』早于订阅建立」的竞态窗口。
-                    randomEnhanceMode = playerSettingsRepository.randomEnhanceMode.first(),
-                )
+            var startupSettings = StartupSettings()
+            val startupCoordinator = PlayerStartupCoordinator { stage, error ->
+                AppLog.error(TAG, "Startup stage failed: $stage", error)
+                val message = when (stage) {
+                    StartupStage.SETTINGS -> "播放设置读取失败，已使用默认设置"
+                    StartupStage.SLEEP_TIMER -> "定时关闭状态恢复失败，已使用默认设置"
+                    StartupStage.BASIC_STARTUP -> "播放器初始化失败，请稍后重试"
+                }
+                updateUiState {
+                    it.copy(
+                        isLoading = if (stage == StartupStage.BASIC_STARTUP) false else it.isLoading,
+                        errorMessage = message,
+                    )
+                }
             }
-            randomEnhanceModeCache = startupSettings.randomEnhanceMode
-            _uiState.update {
-                it.copy(
-                    globalUniformRandomEnabled = startupSettings.globalUniformRandomEnabled,
-                    bluetoothPlaybackMonitoringEnabled = startupSettings.bluetoothPlaybackMonitoringEnabled,
-                    playbackNotificationEnabled = startupSettings.playbackNotificationEnabled,
-                    dailyListeningGoalMinutes = startupSettings.dailyListeningGoalMinutes,
-                )
-            }
-            // 定时器恢复（2 读 + 可能 1 写）也放 IO；updateState 与 startTicker 均线程安全
-            withContext(dispatchers.io) {
-                sleepTimerCoordinator.restore()
-            }
-            startupFacade.start()
-            // 情境化随心播放：持续订阅时段配置与情绪词条流（M-2，低频、不阻塞启动）
+            startupCoordinator.start(
+                loadSettings = {
+                    startupSettings = withContext(dispatchers.io) {
+                        StartupSettings(
+                            globalUniformRandomEnabled = playerSettingsRepository.globalUniformRandomEnabled.first(),
+                            bluetoothPlaybackMonitoringEnabled = playerSettingsRepository
+                                .bluetoothPlaybackMonitoringEnabled
+                                .first(),
+                            playbackNotificationEnabled = playerSettingsRepository.playbackNotificationEnabled.first(),
+                            dailyListeningGoalMinutes = playerSettingsRepository.dailyListeningGoalMinutes.first(),
+                            randomEnhanceMode = playerSettingsRepository.randomEnhanceMode.first(),
+                        )
+                    }
+                    randomEnhanceModeCache = startupSettings.randomEnhanceMode
+                    _uiState.update {
+                        it.copy(
+                            globalUniformRandomEnabled = startupSettings.globalUniformRandomEnabled,
+                            bluetoothPlaybackMonitoringEnabled = startupSettings.bluetoothPlaybackMonitoringEnabled,
+                            playbackNotificationEnabled = startupSettings.playbackNotificationEnabled,
+                            dailyListeningGoalMinutes = startupSettings.dailyListeningGoalMinutes,
+                        )
+                    }
+                },
+                restoreSleepTimer = {
+                    withContext(dispatchers.io) {
+                        sleepTimerCoordinator.restore()
+                    }
+                },
+                startBasicStartup = { startupFacade.start(requestServiceStart) },
+            )
             observeMoodSlotCaches()
-            // 秒切列表首次加载（M-5：组合期改为消费 StateFlow，不再同步查库）
+            observeQuickSkipSongs()
             refreshQuickSkipSongs()
+            // 蓝牙监听是**播放期**资源：协程已取消（Runtime 已释放）时不能再创建它，
+            // 否则监听会活得比 Runtime 更久（R-84）。
+            currentCoroutineContext().ensureActive()
             if (startupSettings.bluetoothPlaybackMonitoringEnabled) {
                 bluetoothGraph.initialize()
             }
@@ -738,6 +817,10 @@ internal class PlayerRuntime(
         queueFacade.removeFromPlayQueue(songId)
     }
 
+    fun removeSongsFromPlayQueue(songIds: Collection<Int>) {
+        queueFacade.removeSongsFromPlayQueue(songIds)
+    }
+
     fun removeFromPlayQueueAt(index: Int) {
         queueFacade.removeFromPlayQueueAt(index)
     }
@@ -759,6 +842,7 @@ internal class PlayerRuntime(
     }
 
     fun playSong(song: Song) {
+        persistenceGraph.onQueueSessionChanged()
         playbackFacade.playSong(song)
     }
 
@@ -809,12 +893,18 @@ internal class PlayerRuntime(
     fun validateLocalFiles(mode: FileCheckMode = FileCheckMode.QUICK) {
         if (_isValidating.value) return
         _isValidating.value = true
+        // R-50：本次尝试开始——清掉上次的错误，并记下开始时间，
+        // 这样页面能区分"本次结果"和"上次遗留的结果"。
+        _validationError.value = null
+        _validationStartedAt.value = LocalDateTime.now()
         scope.launch {
             try {
                 val result = withContext(dispatchers.io) {
                     songRepository.validateAndCleanupLocalFiles(mode)
                 }
+                songDeletionFacade.removeDeletedSongs(result.removedSongIds)
                 _validationResult.value = result
+                _validationResultAt.value = LocalDateTime.now()
                 AppLog.info(
                     TAG,
                     "validateLocalFiles($mode) done: ${result.missingCount} missing, " +
@@ -825,6 +915,8 @@ internal class PlayerRuntime(
                 throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "validateLocalFiles($mode) failed", e)
+                // R-50：失败必须有可见文案，不能只写日志
+                _validationError.value = "本地文件校验失败：${e.message ?: e::class.java.simpleName}"
             } finally {
                 _isValidating.value = false
             }
@@ -834,6 +926,7 @@ internal class PlayerRuntime(
     /** 用户确认校验结果后清除，入口徽标消失 */
     fun acknowledgeValidationResult() {
         _validationResult.value = null
+        _validationResultAt.value = null
     }
 
     // ── 重复文件去重（文件校验的一部分） ──
@@ -850,6 +943,9 @@ internal class PlayerRuntime(
     fun scanDuplicateSongs() {
         if (_isScanningDuplicates.value) return
         _isScanningDuplicates.value = true
+        // R-50：同校验路径——记录尝试开始时间、失败文案、成功时间
+        _duplicateScanError.value = null
+        _duplicateScanStartedAt.value = LocalDateTime.now()
         scope.launch {
             try {
                 val groups = withContext(dispatchers.io) {
@@ -857,11 +953,14 @@ internal class PlayerRuntime(
                 }
                 _duplicateGroups.value = groups
                 _hasScannedDuplicates.value = true
+                _duplicateScanResultAt.value = LocalDateTime.now()
                 AppLog.info(TAG, "scanDuplicateSongs: found ${groups.size} duplicate groups")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLog.error(TAG, "scanDuplicateSongs failed", e)
+                // R-50：失败必须有可见文案，不能只写日志
+                _duplicateScanError.value = "重复文件扫描失败：${e.message ?: e::class.java.simpleName}"
             } finally {
                 _isScanningDuplicates.value = false
             }
@@ -877,6 +976,7 @@ internal class PlayerRuntime(
                 val removed = withContext(dispatchers.io) {
                     songRepository.deduplicateSongs(groups)
                 }
+                songDeletionFacade.removeDeletedSongs(removed)
                 AppLog.info(TAG, "deduplicateAll: removed ${removed.size} songs")
                 _duplicateGroups.value = emptyList()
                 _hasScannedDuplicates.value = false
@@ -892,6 +992,11 @@ internal class PlayerRuntime(
 
     fun importFolder(treeUri: Uri, onResult: (Int) -> Unit) {
         importFacade.importFolderAsync(treeUri, onResult)
+    }
+
+    /** 结构化导入结果：区分新增 / 全重复 / 空目录 / 权限拒绝 / 失败。 */
+    fun importFolderDetailed(treeUri: Uri, onResult: (FolderImportResult) -> Unit) {
+        importFacade.importFolderDetailedAsync(treeUri, onResult)
     }
 
     fun getSongsByPlaylist(playlist: Playlist): List<Song> {
@@ -949,7 +1054,7 @@ internal class PlayerRuntime(
 
     /**
      * 随心播放（M-5）：原同步返回 Boolean 会在主线程 runBlocking 查播放计数。
-     * 改为后台执行、结果经回调送回（scope = viewModelScope = Main，回调里可直接 toast）。
+     * 改为后台执行、结果经回调送回（scope 为 RuntimeOwner 私有的 Main 作用域，回调里可直接 toast）。
      *
      * @param onResult started=是否已生成队列开始播放；moodSlotName=命中的情境时段名（归因 toast）
      */
@@ -1077,9 +1182,10 @@ internal class PlayerRuntime(
     }
 
     fun onCleared() {
+        libraryFacade.release()
         lifecycleFacade.onCleared()
-        // 评审 M-5：释放持久化图——关闭写入队列、排空已入队命令后取消内部 scope，
-        // 避免 ViewModel 每次重建泄漏一个 SupervisorJob + 调度器。
+        // 最终释放持久化图——关闭写入队列、排空已入队命令后取消内部 scope，
+        // 避免 Runtime 销毁后泄漏 SupervisorJob + 调度器。
         persistenceGraph.release()
     }
 
@@ -1135,11 +1241,11 @@ internal class PlayerRuntime(
 
 /** 启动时一次性读取的用户设置快照 */
 private data class StartupSettings(
-    val globalUniformRandomEnabled: Boolean,
-    val bluetoothPlaybackMonitoringEnabled: Boolean,
-    val playbackNotificationEnabled: Boolean,
-    val dailyListeningGoalMinutes: Int,
-    val randomEnhanceMode: RandomEnhanceMode,
+    val globalUniformRandomEnabled: Boolean = true,
+    val bluetoothPlaybackMonitoringEnabled: Boolean = false,
+    val playbackNotificationEnabled: Boolean = false,
+    val dailyListeningGoalMinutes: Int = 120,
+    val randomEnhanceMode: RandomEnhanceMode = RandomEnhanceMode.OFF,
 )
 
 /**

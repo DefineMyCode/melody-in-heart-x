@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -101,5 +102,21 @@ class AtomicIncrementRoomTest {
         val preference = repository.getAll()["治愈"]
         assertEquals(rounds, preference?.likeVotes)
         assertEquals(rounds, preference?.dislikeVotes)
+    }
+
+    @Test
+    fun multiWordVoteRollsBackEveryWordWhenOneUpdateFails() = runBlocking {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_bad_vote BEFORE UPDATE ON word_preferences " +
+                "WHEN OLD.word = 'bad' BEGIN SELECT RAISE(ABORT, 'vote failed'); END",
+        )
+        val repository = WordPreferencesRepository(db.melodyDao())
+
+        val result = runCatching {
+            repository.recordSongOutcome(mapOf("good" to 1, "bad" to 1), liked = true)
+        }
+
+        assertTrue(result.isFailure)
+        assertTrue(repository.getAll().isEmpty())
     }
 }

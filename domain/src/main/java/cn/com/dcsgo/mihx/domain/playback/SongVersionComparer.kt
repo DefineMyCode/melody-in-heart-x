@@ -1,6 +1,7 @@
 package cn.com.dcsgo.mihx.domain.playback
 
 import cn.com.dcsgo.mihx.core.common.time.formatDurationTime
+import cn.com.dcsgo.mihx.core.model.AudioQualityTier
 import cn.com.dcsgo.mihx.core.model.Song
 
 /**
@@ -85,15 +86,15 @@ object SongVersionComparer {
         val hasChannel = sorted.any { it.channelCount > 0 }
         val hasSpatial = sorted.any { it.spatialAudio }
         val maxSampleRate = sorted.maxOfOrNull { it.sampleRate } ?: 0
-        val maxScore = sorted.maxOfOrNull { song -> qualityOf(song.sampleRate, formats[song] ?: "") } ?: 0f
+        val maxScore = sorted.maxOfOrNull { song -> qualityOf(song, formats[song] ?: "") } ?: 0f
         val versions = sorted.map { song ->
             val format = formats[song] ?: ""
             VersionCard(
                 song = song,
                 format = format,
-                isLossless = format.isNotEmpty() && format.lowercase() in LOSSLESS_EXTENSIONS,
+                isLossless = isLossless(song, format),
                 qualityScore = if (maxScore > 0f) {
-                    qualityOf(song.sampleRate, format) / maxScore
+                    qualityOf(song, format) / maxScore
                 } else {
                     0f
                 },
@@ -220,12 +221,23 @@ object SongVersionComparer {
     /** 从 URI 推断格式（兼容 UI 直接调用） */
     fun formatOf(song: Song): String = formatOfName(song.uri?.lastPathSegment)
 
+    /**
+     * 是否无损。
+     *
+     * **编码已知时以 [AudioQualityTier.isLossless] 为准**：ALAC 封装在 .m4a 里扩展名是
+     * "m4a"，只按扩展名判断会把无损误判成有损（影响徽标与版本推荐）。
+     * 编码未知时才回退到扩展名推断。
+     */
+    fun isLossless(song: Song, format: String): Boolean {
+        if (song.audioCodec.isNotBlank()) return AudioQualityTier.isLossless(song.audioCodec)
+        return format.isNotEmpty() && format.lowercase() in LOSSLESS_EXTENSIONS
+    }
+
     /** 综合音质分：采样率 × 无损加权 */
-    private fun qualityOf(sampleRate: Int, format: String): Float {
-        val rate = sampleRate.toFloat()
+    private fun qualityOf(song: Song, format: String): Float {
+        val rate = song.sampleRate.toFloat()
         if (rate <= 0f) return 0f
-        val lossless = format.isNotEmpty() && format.lowercase() in LOSSLESS_EXTENSIONS
-        return rate * if (lossless) 1.0f else 0.6f
+        return rate * if (isLossless(song, format)) 1.0f else 0.6f
     }
 
     /** 解析比特率字符串为 kbps 数值（如 "1411 kbps" → 1411f），无法解析返回 0 */

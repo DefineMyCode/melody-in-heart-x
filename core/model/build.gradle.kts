@@ -72,6 +72,32 @@ val generateEmotionModelSpec by tasks.registering {
         val yamnetHash = required("yamnetSha256")
         val headHash = required("headSha256")
 
+        if (!Regex("[A-Za-z0-9][A-Za-z0-9._-]*").matches(label)) {
+            throw GradleException("模型 label 只能包含字母、数字、点、下划线和连字符")
+        }
+        val numericKeys = listOf(
+            "dbFloor", "dbCeil", "vCalBias", "vCalScale",
+            "vocalCompShift", "vocalCompThreshold",
+        )
+        val numbers = numericKeys.associateWith { key ->
+            required(key).toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?: throw GradleException("模型规格 $key 必须是有限数值")
+        }
+        if (numbers.getValue("dbFloor") >= numbers.getValue("dbCeil")) {
+            throw GradleException("模型规格必须满足 dbFloor < dbCeil")
+        }
+        if (numbers.getValue("vCalScale") <= 0.0) {
+            throw GradleException("模型规格必须满足 vCalScale > 0")
+        }
+        if (numbers.getValue("vocalCompThreshold") !in 0.0..1.0) {
+            throw GradleException("模型规格必须满足 0 <= vocalCompThreshold <= 1")
+        }
+        for ((key, hash) in mapOf("yamnetSha256" to yamnetHash, "headSha256" to headHash)) {
+            if (!Regex("[0-9a-f]{64}").matches(hash)) {
+                throw GradleException("模型规格 $key 必须是 64 位小写 SHA-256")
+            }
+        }
+
         // ① 资产哈希校验 —— 换资产忘改清单, 在这里就断掉
         val violations = mutableListOf<String>()
         emotionAssets.forEach { asset ->
@@ -100,8 +126,8 @@ val generateEmotionModelSpec by tasks.registering {
             vocalCompShift, vocalCompThreshold,
         ).joinToString("\n")
         val fullMaterial = listOf(paramsMaterial, yamnetHash, headHash).joinToString("\n")
-        val paramsFingerprint = sha256Hex(paramsMaterial.toByteArray()).take(8)
-        val fingerprint = sha256Hex(fullMaterial.toByteArray()).take(8)
+        val paramsFingerprint = sha256Hex(paramsMaterial.toByteArray()).take(32)
+        val fingerprint = sha256Hex(fullMaterial.toByteArray()).take(32)
 
         val generated = """
             |// 本文件是**生成物**, 勿手改。

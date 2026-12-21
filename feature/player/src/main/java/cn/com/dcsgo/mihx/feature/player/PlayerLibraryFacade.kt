@@ -20,7 +20,7 @@ class PlayerLibraryFacade(
     private val loadLibraryCatalog: suspend () -> Pair<List<ArtistEntry>, List<AlbumEntry>>,
     private val refreshAllAlbumArt: suspend (onFinished: (() -> Unit)?) -> Unit,
     private val snapshot: () -> PlaylistSnapshot,
-    private val setSongsChangedListener: (() -> Unit) -> Unit,
+    private val setSongsChangedListener: ((() -> Unit)?) -> Unit,
     private val loadPlayStatsForSort: suspend () -> Pair<Map<Int, Int>, Map<Int, Long>>,
     /** 曲库快照刷新（导入/删除/文件校验）后的附加回调；M-5 供秒切列表 StateFlow 刷新 */
     private val onSongsChanged: () -> Unit = {},
@@ -59,6 +59,11 @@ class PlayerLibraryFacade(
         setSongsChangedListener {
             refreshSnapshot()
         }
+    }
+
+    /** 注销单例仓库回调，避免已释放 Runtime 被旧 listener 长期持有。 */
+    fun release() {
+        setSongsChangedListener(null)
     }
 
     private fun refreshSnapshot(isLoading: Boolean? = null) {

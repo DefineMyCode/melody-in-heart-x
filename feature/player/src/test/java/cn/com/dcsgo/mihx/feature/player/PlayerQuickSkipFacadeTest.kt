@@ -2,6 +2,9 @@ package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.core.model.Song
 import cn.com.dcsgo.mihx.domain.quickskip.QuickSkipActions
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,10 +31,10 @@ class PlayerQuickSkipFacadeTest {
         assertEquals(listOf(1, 2), facade.getQuickSkipSongs().map { it.id })
 
         facade.addToQuickSkipSongs(3)
-        assertTrue(actions.songIds.contains(3))
+        assertTrue(actions.songIds.value.contains(3))
 
         facade.removeFromQuickSkipSongs(3)
-        assertFalse(actions.songIds.contains(3))
+        assertFalse(actions.songIds.value.contains(3))
     }
 
     @Test
@@ -44,16 +47,26 @@ class PlayerQuickSkipFacadeTest {
 
     private class FakeQuickSkipActions : QuickSkipActions {
         var storedSongs = emptyList<Song>()
-        val songIds = mutableSetOf<Int>()
+        val songIds = MutableStateFlow<Set<Int>>(emptySet())
         var synced = false
 
         override suspend fun getSongs(): List<Song> = storedSongs
 
-        override suspend fun add(songId: Int): Boolean = songIds.add(songId)
+        override fun observeSongIds(): Flow<Set<Int>> = songIds.asStateFlow()
 
-        override suspend fun remove(songId: Int): Boolean = songIds.remove(songId)
+        override suspend fun add(songId: Int): Boolean {
+            if (songId in songIds.value) return false
+            songIds.value = songIds.value + songId
+            return true
+        }
 
-        override suspend fun contains(songId: Int): Boolean = songId in songIds
+        override suspend fun remove(songId: Int): Boolean {
+            if (songId !in songIds.value) return false
+            songIds.value = songIds.value - songId
+            return true
+        }
+
+        override suspend fun contains(songId: Int): Boolean = songId in songIds.value
 
         override suspend fun syncToPlaylist() {
             synced = true

@@ -2,6 +2,7 @@ package cn.com.dcsgo.mihx.feature.player
 
 import cn.com.dcsgo.mihx.core.model.Playlist
 import cn.com.dcsgo.mihx.core.model.Song
+import cn.com.dcsgo.mihx.domain.importing.FolderImportResult
 import cn.com.dcsgo.mihx.domain.importing.FolderImporter
 import cn.com.dcsgo.mihx.domain.importing.ImportResult
 import org.junit.Assert.assertEquals
@@ -9,6 +10,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * [PlayerImportFacade] 的 JVM 单测。
+ *
+ * 注意：JVM 单测**无法构造 android.net.Uri**（android.jar 桩的构造器包级私有），
+ * 因此这里走 [PlayerImportFacade.importFolderAsyncWith] / [PlayerImportFacade.importFolderDetailedAsyncWith]
+ * 这些 Uri 无关的内部入口——它们与生产入口共用同一套异常复位与结果语义。
+ */
 class PlayerImportFacadeTest {
 
     private var state = PlayerUiState()
@@ -62,7 +70,7 @@ class PlayerImportFacadeTest {
         facade.importFolderAsyncWith(
             onResult = { results += it },
             importAction = {
-                facade.importFolderWith { onProgress ->
+                facade.importFolderDetailedWith { onProgress ->
                     importer.importFolderWithoutUri(onProgress)
                 }
             },
@@ -76,15 +84,16 @@ class PlayerImportFacadeTest {
     }
 
     @Test
-    fun `importFolderAsyncWith failure resets importing state and reports zero`() {
-        // C-1 回归（评审 2026-09-03）：导入抛异常时 isImporting 必须复位、
-        // onResult 必须收到 0，否则 UI 永久卡在"导入中"。
+    fun `importFolderAsyncWith failure resets importing state and reports no count`() {
+        // C-1 回归（评审 2026-09-03）：导入抛异常时 isImporting 必须复位。
+        // R-53：失败**不再压成 0**——数量回调不触发，失败只经 errorMessage 一条通道上报，
+        // 否则上层会同时显示「导入失败」和「未找到音乐」两条提示。
         val results = mutableListOf<Int>()
 
         facade.importFolderAsyncWith(
             onResult = { results += it },
             importAction = {
-                facade.importFolderWith {
+                facade.importFolderDetailedWith {
                     throw IllegalStateException("disk full")
                 }
             },
@@ -93,11 +102,86 @@ class PlayerImportFacadeTest {
             launchedTasks.single().invoke()
         }
 
-        assertEquals(listOf(0), results)
+        assertTrue(results.isEmpty())
         assertFalse(state.isImporting)
         assertEquals(0, state.importProgress)
         assertEquals(0, state.importTotal)
         assertTrue(state.errorMessage.orEmpty().contains("导入失败"))
+        assertTrue(state.lastImportResult is FolderImportResult.Failure)
+    }
+
+    @Test
+    fun `legacy count callback also publishes structured outcome`() {
+        importer.result = ImportResult(
+            addedCount = 0,
+            songs = emptyList(),
+            playlists = emptyList(),
+            outcome = FolderImportResult.AllDuplicates,
+        )
+        val counts = mutableListOf<Int>()
+
+        facade.importFolderAsyncWith(
+            onResult = { counts += it },
+            importAction = {
+                facade.importFolderDetailedWith { onProgress ->
+                    importer.importFolderWithoutUri(onProgress)
+                }
+            },
+        )
+        kotlinx.coroutines.runBlocking {
+            launchedTasks.single().invoke()
+        }
+
+        assertEquals(listOf(0), counts)
+        assertEquals(FolderImportResult.AllDuplicates, state.lastImportResult)
+    }
+
+    @Test
+    fun `detailed async failure reports failure instead of empty directory`() {
+        importer.onStart = { throw IllegalStateException("disk full") }
+        val results = mutableListOf<FolderImportResult>()
+
+        facade.importFolderDetailedAsyncWith(
+            onResult = { results += it },
+            importAction = {
+                facade.importFolderDetailedWith { onProgress ->
+                    importer.importFolderWithoutUri(onProgress)
+                }
+            },
+        )
+        kotlinx.coroutines.runBlocking {
+            launchedTasks.single().invoke()
+        }
+
+        assertTrue(results.single() is FolderImportResult.Failure)
+        assertTrue(state.errorMessage.orEmpty().contains("disk full"))
+    }
+
+    @Test
+    fun `detailed async success reports structured outcome exactly once`() {
+        importer.result = ImportResult(
+            addedCount = 2,
+            songs = songs(1, 2),
+            playlists = emptyList(),
+            outcome = FolderImportResult.Success(2),
+        )
+        val results = mutableListOf<FolderImportResult>()
+
+        facade.importFolderDetailedAsyncWith(
+            onResult = { results += it },
+            importAction = {
+                facade.importFolderDetailedWith { onProgress ->
+                    importer.importFolderWithoutUri(onProgress)
+                }
+            },
+        )
+        kotlinx.coroutines.runBlocking {
+            launchedTasks.single().invoke()
+        }
+
+        assertEquals(1, results.size)
+        assertEquals(FolderImportResult.Success(2), results.single())
+        assertFalse(state.isImporting)
     }
 
     @Test

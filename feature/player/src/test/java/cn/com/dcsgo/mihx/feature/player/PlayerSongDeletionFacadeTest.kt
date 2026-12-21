@@ -30,7 +30,7 @@ class PlayerSongDeletionFacadeTest {
                 }
             }
         },
-        removeFromPlayQueue = { removedQueueSongIds += it },
+        removeSongsFromPlayQueue = { removedQueueSongIds += it },
         refreshPlaylists = { refreshed = true },
     )
 
@@ -44,6 +44,14 @@ class PlayerSongDeletionFacadeTest {
         assertSame(result, actual)
         assertEquals(listOf(7), deletedSongIds)
         assertEquals(listOf(7), removedQueueSongIds)
+        assertTrue(refreshed)
+    }
+
+    @Test
+    fun removedSongIdsUseSameBatchCleanupAndRefreshLibrary() {
+        facade.removeDeletedSongs(listOf(2, 4))
+
+        assertEquals(listOf(2, 4), removedQueueSongIds)
         assertTrue(refreshed)
     }
 

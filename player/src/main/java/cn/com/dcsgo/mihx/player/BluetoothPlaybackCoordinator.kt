@@ -50,6 +50,7 @@ class BluetoothPlaybackCoordinator(
     }
 
     override fun release() {
+        wasPlayingThroughBluetooth = false
         bluetoothStateManager.release()
         audioQualityManager.release()
     }

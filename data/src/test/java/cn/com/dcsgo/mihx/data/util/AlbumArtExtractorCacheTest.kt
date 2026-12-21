@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,6 +85,47 @@ class AlbumArtExtractorCacheTest {
         assertEquals(first, second)
         assertEquals(1, AlbumArtExtractor.cacheWriteCount)
         assertEquals(1, AlbumArtExtractor.cacheHitCount)
+    }
+
+    @Test
+    fun `compress failure publishes neither final cache nor temporary file`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val tmp = File(ctx.cacheDir, "failed-art.jpg.tmp")
+        val target = File(ctx.cacheDir, "failed-art.jpg")
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+
+        val written = AlbumArtExtractor.writeJpegAtomically(bitmap, tmp, target) { _, output ->
+            output.write(0x7f) // 模拟只写出部分内容后压缩失败
+            false
+        }
+
+        assertFalse(written)
+        assertFalse(target.exists())
+        assertFalse(tmp.exists())
+        bitmap.recycle()
+    }
+
+    @Test
+    fun `rename fallback reuses existing cache without overwriting it`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val tmp = File(ctx.cacheDir, "existing-art.jpg.tmp")
+        val target = File(ctx.cacheDir, "existing-art.jpg").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+        val originalBytes = target.readBytes()
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+
+        val written = AlbumArtExtractor.writeJpegAtomically(
+            bitmap = bitmap,
+            tmpFile = tmp,
+            artFile = target,
+            rename = { _, _ -> false },
+        )
+
+        assertTrue(written)
+        assertArrayEquals(originalBytes, target.readBytes())
+        assertFalse(tmp.exists())
+        bitmap.recycle()
     }
 
     /** 造一张真图 → JPEG 字节（需要真实解码，故启用 NATIVE 图形模式）。 */

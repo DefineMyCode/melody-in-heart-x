@@ -124,6 +124,8 @@ data class PlayQueue(
      * @param song 要插入的歌曲
      */
     fun addSongAsNext(song: Song): PlayQueue {
+        if (currentSong?.id == song.id) return this
+
         if (currentIndex < 0) {
             // 队列为空，插入作为第一首并设为当前播放
             val base = songs.filter { it.id != song.id }
@@ -213,10 +215,22 @@ data class PlayQueue(
      * 如果移除的是当前播放的歌曲，自动调整 currentIndex。
      */
     fun removeSong(songId: Int): PlayQueue {
-        val index = songs.indexOfFirst { it.id == songId }
-        if (index < 0) return this
+        if (songs.none { it.id == songId }) return this
 
-        return removeSongAt(index)
+        val removedBeforeCurrent = songs
+            .take(currentIndex.coerceIn(0, songs.size))
+            .count { it.id == songId }
+        val newSongs = songs.filterNot { it.id == songId }
+        val newCurrentIndex = when {
+            newSongs.isEmpty() -> -1
+            currentIndex !in songs.indices -> currentIndex.coerceAtMost(newSongs.lastIndex)
+            currentSong?.id == songId -> {
+                (currentIndex - removedBeforeCurrent).coerceAtMost(newSongs.lastIndex)
+            }
+            else -> currentIndex - removedBeforeCurrent
+        }
+        val newOrder = currentPlayOrderIds(newSongs)
+        return copy(songs = newSongs, currentIndex = newCurrentIndex, playOrderIds = newOrder)
     }
 
     fun removeSongAt(index: Int): PlayQueue {

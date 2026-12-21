@@ -24,6 +24,7 @@ import cn.com.dcsgo.mihx.data.local.entity.toLite
 import cn.com.dcsgo.mihx.data.local.entity.SongEntity
 import cn.com.dcsgo.mihx.data.local.entity.SongGroupOverrideEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
@@ -221,6 +222,7 @@ class MusicRepositoryDeleteSongTest {
                 .map { (songId, events) -> SongPlayCountRow(songId, events.size) }
                 .sortedWith(compareByDescending<SongPlayCountRow> { it.playCount }.thenBy { it.songId })
         override suspend fun quickSkipSongs(): List<QuickSkipSongEntity> = quickSkipSongs.sortedBy { it.songId }
+        override fun observeQuickSkipSongs(): Flow<List<QuickSkipSongEntity>> = flowOf(quickSkipSongs.sortedBy { it.songId })
         override suspend fun quickSkipSong(songId: Int): QuickSkipSongEntity? =
             quickSkipSongs.firstOrNull { it.songId == songId }
         override suspend fun quickSkipShortPlay(songId: Int): QuickSkipShortPlayEntity? =

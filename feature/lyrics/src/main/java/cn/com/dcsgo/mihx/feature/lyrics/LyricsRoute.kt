@@ -34,17 +34,44 @@ data class LyricsRouteActions(
     val onFontScaleChange: (Float) -> Unit = {},
 )
 
+/**
+ * 歌词加载状态：区分"加载中"与"确实没有歌词"。
+ *
+ * 评审 2026-12-21 · R-76：原先加载中与无歌词都是 [Lyrics.EMPTY]，
+ * 页面无法区分"还在读歌词文件"和"这首歌没有歌词"。
+ */
+private sealed interface LyricsLoadState {
+    /** 正在加载歌词 */
+    object Loading : LyricsLoadState
+
+    /** 加载结束；歌词为空表示这首歌确实没有歌词 */
+    data class Ready(val lyrics: Lyrics) : LyricsLoadState
+}
+
 @Composable
 fun LyricsRoute(
     state: LyricsRouteState,
     actions: LyricsRouteActions,
     loadLyrics: suspend (Song) -> Lyrics,
 ) {
-    var lyrics by remember(state.currentSong?.uri) { mutableStateOf(Lyrics.EMPTY) }
+    val song = state.currentSong
 
-    LaunchedEffect(state.currentSong?.uri) {
-        lyrics = state.currentSong?.let { song -> loadLyrics(song) } ?: Lyrics.EMPTY
+    // 加载 key 必须同时包含音频 URI 与内嵌歌词 URI：只含音频 URI 时，同一首歌
+    // 换了内嵌歌词文件不会重新加载（评审 2026-12-21 · R-76）。
+    val loadKey: String? = remember(song) {
+        song?.let { "${it.uri}|${it.lrcUri}" }
     }
+
+    var loadState by remember(loadKey) { mutableStateOf<LyricsLoadState>(LyricsLoadState.Loading) }
+
+    LaunchedEffect(loadKey) {
+        loadState = LyricsLoadState.Loading
+        val loaded = song?.let { loadLyrics(it) } ?: Lyrics.EMPTY
+        loadState = LyricsLoadState.Ready(loaded)
+    }
+
+    val lyrics = (loadState as? LyricsLoadState.Ready)?.lyrics ?: Lyrics.EMPTY
+    val isLoading = loadState is LyricsLoadState.Loading
 
     LyricsScreen(
         currentSong = state.currentSong,
@@ -55,5 +82,7 @@ fun LyricsRoute(
         onFontScaleChange = actions.onFontScaleChange,
         onBackClick = actions.onBackClick,
         onSeekTo = actions.onSeekTo,
+        isLoading = isLoading,
+        songKey = loadKey,
     )
 }

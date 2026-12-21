@@ -37,6 +37,11 @@ internal fun flatGroupedSongs(
     playerViewModel: PlayerViewModel,
 ): List<Song> = playerViewModel.getGroupedSongs(uiState.songs).flatten()
 
+internal fun selectPlaylistSongsInStoredOrder(
+    selectedPlaylist: Playlist?,
+    songsByPlaylist: (Playlist) -> List<Song>,
+): List<Song>? = selectedPlaylist?.let(songsByPlaylist)
+
 internal fun playlistRouteState(
     uiState: PlayerUiState,
     playerViewModel: PlayerViewModel,
@@ -69,11 +74,10 @@ internal fun playlistRouteState(
         lastPlayedAt = uiState.lastPlayedAt,
         selectedPlaylist = selectedPlaylist,
         resumeSong = resumeSong,
-        selectedPlaylistSongs = selectedPlaylist?.let { playlist ->
-            playerViewModel.getGroupedSongs(
-                playerViewModel.getSongsByPlaylist(playlist),
-            ).flatten()
-        },
+        selectedPlaylistSongs = selectPlaylistSongsInStoredOrder(
+            selectedPlaylist = selectedPlaylist,
+            songsByPlaylist = playerViewModel::getSongsByPlaylist,
+        ),
         currentSong = uiState.currentSong,
         isPlaying = uiState.isPlaying,
         isImporting = uiState.isImporting,

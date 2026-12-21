@@ -20,11 +20,14 @@ class PlaybackWindowPlanner(
             controllerStartIndex = controllerQueue.startIndex - start,
             fullQueueStartIndex = start,
             fullQueueCurrentIndex = queue.currentIndex,
+            controllerQueueIndices = controllerQueue.sourceQueueIndices
+                .subList(start, endExclusive)
+                .toList(),
         )
     }
 
     companion object {
-        const val DEFAULT_PREVIOUS_COUNT = 20
-        const val DEFAULT_NEXT_COUNT = 50
+        const val DEFAULT_PREVIOUS_COUNT = ControllerQueuePlanner.DEFAULT_WINDOW_PREVIOUS_COUNT
+        const val DEFAULT_NEXT_COUNT = ControllerQueuePlanner.DEFAULT_WINDOW_NEXT_COUNT
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -278,8 +279,9 @@ fun AppNavHost(
                 // 列表页点歌(全曲库范围):非歌单来源,先结算旧歌单
                 actions = actions.copy(
                     onSongClick = { song, contextSongs ->
-                        actions.onSongClick(song, contextSongs)
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        actions.onSongClick(song, contextSongs)
                     },
                 ),
                 loadSongInfo = loadSongInfo,
@@ -331,27 +333,31 @@ fun AppNavHost(
                 actions = actions.copy(
                     // 歌单内点歌:仅更新来源标记,不立即写记录;记录在退出应用/切换播放源时结算
                     onSongClick = { song, contextSongs ->
-                        actions.onSongClick(song, contextSongs)
                         val inPlaylist = selectedPlaylist?.songIds?.contains(song.id) == true
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(
                             if (inPlaylist) selectedPlaylist.id else null,
                             uiState.currentSong?.id,
                         )
+                        actions.onSongClick(song, contextSongs)
                     },
                     onResumePlaylist = { resumeSongInner, songs ->
-                        playerViewModel.playWith(resumeSongInner, SongPlaybackStrategy.scope(songs))
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(selectedPlaylist?.id, uiState.currentSong?.id)
+                        playerViewModel.playWith(resumeSongInner, SongPlaybackStrategy.scope(songs))
                         // 继续播放后横幅消失(用户决策)
                         selectedPlaylist?.let { playlistResumeViewModel.clear(it.id) }
                     },
                     onDismissResume = { selectedPlaylist?.let { playlistResumeViewModel.clear(it.id) } },
                     onPlayAllInPlaylist = { playlistSongs ->
-                        actions.onPlayAllInPlaylist(playlistSongs)
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(selectedPlaylist?.id, uiState.currentSong?.id)
+                        actions.onPlayAllInPlaylist(playlistSongs)
                     },
                     onPlayAllFromEndInPlaylist = { playlistSongs ->
-                        actions.onPlayAllFromEndInPlaylist(playlistSongs)
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(selectedPlaylist?.id, uiState.currentSong?.id)
+                        actions.onPlayAllFromEndInPlaylist(playlistSongs)
                     },
                 ),
                 loadSongInfo = loadSongInfo,
@@ -379,8 +385,9 @@ fun AppNavHost(
                     // AppRoot 监听到它离栈会自动把抽屉拉回来（见 AppRoot 的栈监听）。
                     onBack = navController::navigateUp,
                     onSongClick = { song, contextSongs ->
-                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
                     },
                     onAlbumClick = { albumName ->
                         navController.navigate(AppRoutes.albumDetail(albumName))
@@ -417,8 +424,9 @@ fun AppNavHost(
                     // 同歌手页：返回 = 弹掉这一页，"回抽屉"由 AppRoot 的栈监听接管
                     onBack = navController::navigateUp,
                     onSongClick = { song, contextSongs ->
-                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(contextSongs))
                     },
                     onAlbumClick = { albumName ->
                         navController.navigate(AppRoutes.albumDetail(albumName))
@@ -669,13 +677,26 @@ fun AppNavHost(
             val duplicateGroups by playerViewModel.duplicateGroups.collectAsStateWithLifecycle()
             val isScanningDuplicates by playerViewModel.isScanningDuplicates.collectAsStateWithLifecycle()
             val hasScannedDuplicates by playerViewModel.hasScannedDuplicates.collectAsStateWithLifecycle()
+            // R-50：失败信息与时间戳——旧结果要带产生时间，失败要有可见文案与重试。
+            val validationError by playerViewModel.validationError.collectAsStateWithLifecycle()
+            val validationStartedAt by playerViewModel.validationStartedAt.collectAsStateWithLifecycle()
+            val validationResultAt by playerViewModel.validationResultAt.collectAsStateWithLifecycle()
+            val duplicateScanError by playerViewModel.duplicateScanError.collectAsStateWithLifecycle()
+            val duplicateScanStartedAt by playerViewModel.duplicateScanStartedAt.collectAsStateWithLifecycle()
+            val duplicateScanResultAt by playerViewModel.duplicateScanResultAt.collectAsStateWithLifecycle()
             FileCheckRoute(
                 state = FileCheckRouteState(
                     validationResult = validationResult,
                     isValidating = isValidating,
+                    validationError = validationError,
+                    validationStartedAt = validationStartedAt,
+                    validationResultAt = validationResultAt,
                     duplicateGroups = duplicateGroups,
                     isScanningDuplicates = isScanningDuplicates,
                     hasScannedDuplicates = hasScannedDuplicates,
+                    duplicateScanError = duplicateScanError,
+                    duplicateScanStartedAt = duplicateScanStartedAt,
+                    duplicateScanResultAt = duplicateScanResultAt,
                 ),
                 actions = FileCheckRouteActions(
                     onBack = navController::navigateUp,
@@ -720,21 +741,37 @@ fun AppNavHost(
         }
 
         composable(AppRoutes.LISTENING_FOOTPRINT) {
-            val footprint by produceState<ListeningFootprint?>(initialValue = null) {
+            // R-49/R-51：加载中 / 有数据 / 失败三态分开，失败可重试；跨午夜重新查询。
+            var reloadKey by remember { mutableIntStateOf(0) }
+            var footprintError by remember { mutableStateOf<String?>(null) }
+            var today by remember { mutableStateOf(java.time.LocalDate.now()) }
+            val footprint by produceState<ListeningFootprint?>(initialValue = null, key1 = reloadKey) {
                 runCatching { playerViewModel.loadListeningFootprint() }
-                    .onSuccess { value = it }
+                    .onSuccess {
+                        value = it
+                        footprintError = null
+                    }
                     .onFailure {
+                        footprintError = "读取听歌数据失败：${it.message ?: it::class.java.simpleName}"
                         AppLog.error("AppNavHost", "loadListeningFootprint failed: ${it.message}", it)
                     }
             }
             ListeningFootprintRoute(
                 state = ListeningFootprintRouteState(
                     footprint = footprint,
-                    isLoading = footprint == null,
-                    currentYear = java.time.LocalDate.now().year,
+                    isLoading = footprint == null && footprintError == null,
+                    currentYear = today.year,
                     dailyListeningGoalMinutes = uiState.dailyListeningGoalMinutes,
+                    errorMessage = footprintError,
                 ),
-                actions = ListeningFootprintRouteActions(onBack = navController::navigateUp),
+                actions = ListeningFootprintRouteActions(
+                    onBack = navController::navigateUp,
+                    onRetry = { reloadKey++ },
+                    onDateChanged = { newDate ->
+                        today = newDate
+                        reloadKey++
+                    },
+                ),
             )
         }
 
@@ -774,12 +811,11 @@ fun AppNavHost(
                 actions = VersionManagementRouteActions(
                     onBack = navController::navigateUp,
                     // 点击版本：将该歌曲所有版本按列表顺序入队，从点击的版本开始顺序播放（替换并清空原队列）
-                    onPlayVersion = { song ->
-                        playerViewModel.playWith(
-                            song,
-                            SongPlaybackStrategy.scope(playerViewModel.getSongsWithSameName(song, allSongs)),
-                        )
+                    onPlayVersion = { song, orderedVersions ->
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        // R-59：队列上下文用页面**当前展示顺序**，上一首/下一首与可见列表一致
+                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(orderedVersions))
                     },
                     onAddToQueue = playerViewModel::addToPlayQueue,
                     onDeleteSong = { song -> deleteSongWithToast(song.id) },
@@ -835,12 +871,11 @@ fun AppNavHost(
                 actions = VersionComparisonRouteActions(
                     onBack = navController::navigateUp,
                     // 播放某版本：该分组所有版本作为上下文队列，从点击的版本开始顺序播放
-                    onPlayVersion = { song ->
-                        playerViewModel.playWith(
-                            song,
-                            SongPlaybackStrategy.scope(playerViewModel.getSongsWithSameName(song, allSongs)),
-                        )
+                    onPlayVersion = { song, orderedVersions ->
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        // R-59：队列上下文用页面**当前展示顺序**
+                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(orderedVersions))
                     },
                     onSeekTo = playerViewModel::seekTo,
                     onDeleteSong = { song -> deleteSongWithToast(song.id) },
@@ -916,8 +951,9 @@ fun AppNavHost(
                     onBack = navController::navigateUp,
                     // 点击秒切歌曲：整个秒切列表作为队列，从被点歌曲开始顺序播放
                     onSongClick = { song ->
-                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(quickSkipSongs))
+                        // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                         playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                        playerViewModel.playWith(song, SongPlaybackStrategy.scope(quickSkipSongs))
                     },
                     onDeleteSong = { song -> deleteSongWithToast(song.id) },
                     onSyncToPlaylist = {
@@ -1031,6 +1067,8 @@ fun AppNavHost(
                 state = SettingsRouteState(
                     globalUniformRandomEnabled = uiState.globalUniformRandomEnabled,
                     dailyListeningGoalMinutes = uiState.dailyListeningGoalMinutes,
+                    // R-70：通知权限状态真正驱动设置页按钮（此前只持久化、无消费者）
+                    playbackNotificationEnabled = uiState.playbackNotificationEnabled,
                 ),
                 actions = SettingsRouteActions(
                     onBack = navController::navigateUp,
@@ -1054,7 +1092,8 @@ fun AppNavHost(
                     onRequestNotificationPermission = {
                         permissionCoordinator.requestNotificationPermission {
                             playerViewModel.setPlaybackNotificationEnabled(true)
-                            showToast("已开启播放通知控制")
+                            // R-70：文案如实说明这是「通知权限」，不是通知开关
+                            showToast("已授予通知权限")
                         }
                     },
                 ),

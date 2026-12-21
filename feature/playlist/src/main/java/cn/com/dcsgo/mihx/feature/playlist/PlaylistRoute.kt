@@ -46,7 +46,7 @@ data class PlaylistRouteActions(
     val onCreatePlaylist: (String) -> Unit,
     val onDeletePlaylist: (Playlist) -> Unit,
     val onRenamePlaylist: (Playlist, String) -> Unit,
-    val onAddSongToPlaylist: (Song, Playlist) -> Unit,
+    val onAddSongToPlaylist: (Song, Playlist) -> Boolean,
     val onRemoveSongFromPlaylist: (Song, Playlist) -> Unit,
     val onReorderPlaylist: (Int, List<Int>) -> Unit = { _, _ -> },
     // 本地音乐管理
@@ -105,8 +105,8 @@ fun PlaylistRoute(
         onDeletePlaylist = actions.onDeletePlaylist,
         onRenamePlaylist = actions.onRenamePlaylist,
         onAddSongToPlaylist = { song, playlist ->
-            actions.onAddSongToPlaylist(song, playlist)
-            showToast("已添加到「${playlist.name}」")
+            val added = actions.onAddSongToPlaylist(song, playlist)
+            showToast(songAddedToPlaylistMessage(added, playlist.name))
         },
         onRemoveSongFromPlaylist = { song, playlist ->
             actions.onRemoveSongFromPlaylist(song, playlist)

@@ -7,6 +7,7 @@ import cn.com.dcsgo.mihx.core.model.PlayMode
 import cn.com.dcsgo.mihx.core.model.PlayQueue
 import cn.com.dcsgo.mihx.core.model.Playlist
 import cn.com.dcsgo.mihx.core.model.Song
+import cn.com.dcsgo.mihx.domain.importing.FolderImportResult
 
 /**
  * 播放器 UI 状态数据类
@@ -46,6 +47,8 @@ data class PlayerUiState(
     val importProgress: Int = 0,
     /** 导入进度：文件总数 */
     val importTotal: Int = 0,
+    /** 最近一次导入的结构化结果；旧数量回调与该状态同时完成。 */
+    val lastImportResult: FolderImportResult? = null,
 
     // ── 播放队列 ──
 

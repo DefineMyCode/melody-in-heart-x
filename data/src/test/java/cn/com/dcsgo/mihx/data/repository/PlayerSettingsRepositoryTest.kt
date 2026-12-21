@@ -2,8 +2,10 @@ package cn.com.dcsgo.mihx.data.repository
 
 import android.content.SharedPreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import cn.com.dcsgo.mihx.core.model.ThemeMode
 import cn.com.dcsgo.mihx.core.model.ThemeVariant
+import cn.com.dcsgo.mihx.domain.repository.PlayerSettingsValueRange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -312,6 +314,106 @@ class PlayerSettingsRepositoryTest {
 
             assertTrue(repository.moodTimeSlotEnabled.first())
             assertEquals("TIME_SLOT", store.data.first()[PlayerSettingsKeys.RANDOM_ENHANCE_MODE])
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun sleepTimerWritesEndAtAndPlayLastSongTogether() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val file = tempDataStoreFile()
+        val store = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val repository = PlayerSettingsRepository(store, FakeSharedPreferences())
+
+        try {
+            repository.setSleepTimer(endAtMs = 123_456L, playLastSong = true)
+
+            val preferences = store.data.first()
+            assertEquals(123_456L, preferences[PlayerSettingsKeys.SLEEP_TIMER_END_AT_MS])
+            assertEquals(true, preferences[PlayerSettingsKeys.SLEEP_TIMER_PLAY_LAST_SONG])
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    /**
+     * R-82：损坏的存储值不得流到 UI，也不得把非法值写回磁盘。
+     *
+     * 字号：超界钳到产品区间，非有限值回落默认值。
+     */
+    @Test
+    fun lyricFontScaleIsNormalizedOnReadAndWrite() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val file = tempDataStoreFile()
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        val repository = PlayerSettingsRepository(store, FakeSharedPreferences())
+
+        try {
+            // 写侧：超界值被钳住
+            repository.setLyricFontScale(9f)
+            assertEquals(PlayerSettingsValueRange.MAX_LYRIC_FONT_SCALE, repository.lyricFontScale.first())
+            assertEquals(
+                PlayerSettingsValueRange.MAX_LYRIC_FONT_SCALE,
+                store.data.first()[PlayerSettingsKeys.LYRIC_FONT_SCALE],
+            )
+
+            // 写侧：非有限值回落默认值
+            repository.setLyricFontScale(Float.NaN)
+            assertEquals(
+                PlayerSettingsValueRange.DEFAULT_LYRIC_FONT_SCALE,
+                repository.lyricFontScale.first(),
+            )
+
+            // 读侧：损坏的存储值同样被归一化
+            store.edit { preferences ->
+                preferences[PlayerSettingsKeys.LYRIC_FONT_SCALE] = -3f
+            }
+            assertEquals(
+                PlayerSettingsValueRange.MIN_LYRIC_FONT_SCALE,
+                repository.lyricFontScale.first(),
+            )
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    /**
+     * R-82：每日目标分钟钳到产品区间，但 **0 必须保留**——
+     * 0 的产品语义是「取消每日听歌时长目标」，不是非法值。
+     */
+    @Test
+    fun dailyListeningGoalIsNormalizedAndKeepsZeroAsNoGoal() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val file = tempDataStoreFile()
+        val store = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { file },
+        )
+        val repository = PlayerSettingsRepository(store, FakeSharedPreferences())
+
+        try {
+            // 0 = 取消目标，必须原样保留
+            repository.setDailyListeningGoalMinutes(0)
+            assertEquals(0, repository.dailyListeningGoalMinutes.first())
+            assertEquals(0, store.data.first()[PlayerSettingsKeys.DAILY_LISTENING_GOAL_MINUTES])
+
+            // 超界值被钳住
+            repository.setDailyListeningGoalMinutes(100_000)
+            assertEquals(
+                PlayerSettingsValueRange.MAX_DAILY_LISTENING_GOAL_MINUTES,
+                repository.dailyListeningGoalMinutes.first(),
+            )
+
+            // 负值按「取消目标」处理
+            repository.setDailyListeningGoalMinutes(-5)
+            assertEquals(0, repository.dailyListeningGoalMinutes.first())
         } finally {
             scope.cancel()
             file.delete()

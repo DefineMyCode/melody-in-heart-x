@@ -107,17 +107,19 @@ fun LocalMusicManagementView(
 
     // 搜索过滤 + 选中派生
     val displaySongs = selection.filterSongs(displaySortedSongs)
-    val selectedSongs = selection.selectedSongs(displaySongs)
+    // 多选作用域 = 当前可见（过滤后）列表：计数与批量操作同源（R-46）
+    val effectiveSelectedSongs = selection.effectiveSelectedSongs(displaySongs)
+    val effectiveSelectedCount = selection.effectiveSelectedCount(displaySongs)
     val isAllSelected = selection.isAllSelected(displaySongs)
 
     // ── Dialog 渲染 ──
-    if (showAddToPlaylistDialog && selectedSongs.isNotEmpty()) {
+    if (showAddToPlaylistDialog && effectiveSelectedSongs.isNotEmpty()) {
         BatchAddToPlaylistDialog(
-            songs = selectedSongs,
+            songs = effectiveSelectedSongs,
             playlists = playlists,
             onDismiss = { showAddToPlaylistDialog = false },
             onSelectPlaylist = { playlist ->
-                onAddSongsToPlaylist(selectedSongs, playlist)
+                onAddSongsToPlaylist(effectiveSelectedSongs, playlist)
                 showAddToPlaylistDialog = false
                 selection.exitSelectMode()
             },
@@ -240,7 +242,7 @@ fun LocalMusicManagementView(
                         isSearching = selection.isSearching,
                         isSelectMode = selection.isSelectMode,
                         isAllSelected = isAllSelected,
-                        selectedCount = selection.selectedIds.size,
+                        selectedCount = effectiveSelectedCount,
                         canSelect = localSongs.isNotEmpty(),
                         onToggleSearch = selection::toggleSearch,
                         onToggleSelectMode = selection::toggleSelectMode,
@@ -360,7 +362,7 @@ fun LocalMusicManagementView(
                 .align(Alignment.BottomEnd)
                 .padding(
                     end = 16.dp,
-                    bottom = if (selection.isSelectMode && selection.selectedIds.isNotEmpty()) 88.dp else 16.dp
+                    bottom = if (selection.isSelectMode && effectiveSelectedCount > 0) 88.dp else 16.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -416,14 +418,14 @@ fun LocalMusicManagementView(
 
         // ── 底部多选操作栏 ──
         AnimatedVisibility(
-            visible = selection.isSelectMode && selection.selectedIds.isNotEmpty(),
+            visible = selection.isSelectMode && effectiveSelectedCount > 0,
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             SurfaceBar(
-                selectedCount = selection.selectedIds.size,
-                selectedDurationMs = selectedSongs.sumOf { it.durationMs },
+                selectedCount = effectiveSelectedCount,
+                selectedDurationMs = effectiveSelectedSongs.sumOf { it.durationMs },
                 onAddToPlaylist = { showAddToPlaylistDialog = true },
                 onClear = selection::exitSelectMode
             )

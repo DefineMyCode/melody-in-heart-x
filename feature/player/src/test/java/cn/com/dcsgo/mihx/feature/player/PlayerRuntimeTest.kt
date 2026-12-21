@@ -36,6 +36,7 @@ import cn.com.dcsgo.mihx.domain.playback.PlaybackDurationMonitor
 import cn.com.dcsgo.mihx.domain.playback.PlaybackDurationMonitorFactory
 import cn.com.dcsgo.mihx.domain.playback.PlaybackQueueActionPlanner
 import cn.com.dcsgo.mihx.domain.playback.PlaybackStateStorage
+import cn.com.dcsgo.mihx.domain.playback.PlaybackStartResult
 import cn.com.dcsgo.mihx.domain.playback.PlaybackStateStorageFactory
 import cn.com.dcsgo.mihx.domain.playback.PlayerQueueServices
 import cn.com.dcsgo.mihx.domain.playback.PlayerQueueServicesFactory
@@ -85,7 +86,11 @@ class PlayerRuntimeTest {
         Song(id = 4, title = "Song4", artist = "ArtistC", album = "AlbumZ"),
     )
 
-    private fun createRuntime(random: Random): PlayerRuntime {
+    private fun createRuntime(
+        random: Random,
+        settingsRepository: FakePlayerSettingsRepository = FakePlayerSettingsRepository(),
+        controller: FakePlaybackControllerPort = FakePlaybackControllerPort(),
+    ): PlayerRuntime {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val dispatchers = CoroutineDispatchers(
             main = Dispatchers.Unconfined,
@@ -99,9 +104,9 @@ class PlayerRuntimeTest {
             songRepository = songRepository,
             albumArtRepository = FakeAlbumArtRepository(),
             playStatsRepository = FakePlayStatsRepository(),
-            playerSettingsRepository = FakePlayerSettingsRepository(),
+            playerSettingsRepository = settingsRepository,
             controllerQueuePlanner = FakeControllerQueuePlanner(),
-            playbackControllerPortFactory = PlaybackControllerPortFactory { FakePlaybackControllerPort() },
+            playbackControllerPortFactory = PlaybackControllerPortFactory { controller },
             playbackDurationMonitorFactory = PlaybackDurationMonitorFactory { FakePlaybackDurationMonitor() },
             playbackStateStorageFactory = PlaybackStateStorageFactory { FakePlaybackStateStorage() },
             bluetoothPlaybackMonitorFactory = BluetoothPlaybackMonitorFactory { _, _ -> FakeBluetoothPlaybackMonitor() },
@@ -200,6 +205,75 @@ class PlayerRuntimeTest {
         }
     }
 
+    @Test
+    fun settingsFailureStillStartsBasicStartupAndFinishesLoading() = runBlocking {
+        AppLog.install(NoOpLogger)
+        val controller = FakePlaybackControllerPort()
+        val runtime = createRuntime(
+            random = Random(0),
+            settingsRepository = FakePlayerSettingsRepository(failSettings = true),
+            controller = controller,
+        )
+
+        try {
+            runtime.start()
+
+            assertEquals(1, controller.connectCalls)
+            awaitInitialData(runtime)
+            assertEquals(false, runtime.uiState.value.isLoading)
+            assertEquals("播放设置读取失败，已使用默认设置", runtime.uiState.value.errorMessage)
+        } finally {
+            runtime.onCleared()
+        }
+    }
+
+    @Test
+    fun sleepTimerFailureStillStartsBasicStartupAndFinishesLoading() = runBlocking {
+        AppLog.install(NoOpLogger)
+        val controller = FakePlaybackControllerPort()
+        val runtime = createRuntime(
+            random = Random(0),
+            settingsRepository = FakePlayerSettingsRepository(failSleepTimer = true),
+            controller = controller,
+        )
+
+        try {
+            runtime.start()
+
+            assertEquals(1, controller.connectCalls)
+            awaitInitialData(runtime)
+            assertEquals(false, runtime.uiState.value.isLoading)
+            assertEquals("定时关闭状态恢复失败，已使用默认设置", runtime.uiState.value.errorMessage)
+        } finally {
+            runtime.onCleared()
+        }
+    }
+
+    @Test
+    fun basicStartupFailureClearsLoadingAndReportsError() = runBlocking {
+        AppLog.install(NoOpLogger)
+        val controller = FakePlaybackControllerPort(failConnect = true)
+        val runtime = createRuntime(random = Random(0), controller = controller)
+
+        try {
+            runtime.start()
+
+            assertEquals(0, controller.connectCalls)
+            assertEquals(false, runtime.uiState.value.isLoading)
+            assertEquals("播放器初始化失败，请稍后重试", runtime.uiState.value.errorMessage)
+        } finally {
+            runtime.onCleared()
+        }
+    }
+
+    private suspend fun awaitInitialData(runtime: PlayerRuntime) {
+        kotlinx.coroutines.withTimeout(5_000L) {
+            while (runtime.uiState.value.isLoading) {
+                delay(10)
+            }
+        }
+    }
+
     // ── Fakes ──
 
     private object NoOpLogger : AppLogger {
@@ -280,12 +354,19 @@ class PlayerRuntimeTest {
         )
     }
 
-    private class FakePlayerSettingsRepository : PlayerSettingsRepository {
+    private class FakePlayerSettingsRepository(
+        private val failSettings: Boolean = false,
+        private val failSleepTimer: Boolean = false,
+    ) : PlayerSettingsRepository {
         override val themeMode: Flow<ThemeMode> = flowOf(ThemeMode.entries.first())
         override val themeVariant: Flow<ThemeVariant> = flowOf(ThemeVariant.entries.first())
         override val screenOrientationMode: Flow<ScreenOrientationMode> =
             flowOf(ScreenOrientationMode.entries.first())
-        override val globalUniformRandomEnabled: Flow<Boolean> = flowOf(false)
+        override val globalUniformRandomEnabled: Flow<Boolean> = if (failSettings) {
+            kotlinx.coroutines.flow.flow { throw IllegalStateException("settings") }
+        } else {
+            flowOf(false)
+        }
         override val bluetoothPlaybackMonitoringEnabled: Flow<Boolean> = flowOf(false)
         override val playbackNotificationEnabled: Flow<Boolean> = flowOf(false)
         override val lyricFontScale: Flow<Float> = flowOf(1.0f)
@@ -298,7 +379,11 @@ class PlayerRuntimeTest {
         override suspend fun setPlaybackNotificationEnabled(enabled: Boolean) {}
         override suspend fun setLyricFontScale(scale: Float) {}
         override suspend fun setDailyListeningGoalMinutes(minutes: Int) {}
-        override val sleepTimerEndAtMs: Flow<Long> = flowOf(0L)
+        override val sleepTimerEndAtMs: Flow<Long> = if (failSleepTimer) {
+            kotlinx.coroutines.flow.flow { throw IllegalStateException("timer") }
+        } else {
+            flowOf(0L)
+        }
         override val sleepTimerPlayLastSong: Flow<Boolean> = flowOf(false)
         override suspend fun setSleepTimerEndAtMs(endAtMs: Long) {}
         override suspend fun setSleepTimerPlayLastSong(enabled: Boolean) {}
@@ -318,10 +403,13 @@ class PlayerRuntimeTest {
         override fun plan(queue: PlayQueue, requestedIndex: Int): ControllerQueuePlan? = null
     }
 
-    private class FakePlaybackControllerPort : PlaybackControllerPort {
+    private class FakePlaybackControllerPort(
+        private val failConnect: Boolean = false,
+    ) : PlaybackControllerPort {
         override val hasCurrentMediaItem: Boolean = false
         override val isPlaying: Boolean? = null
-        override fun playQueue(plan: ControllerQueuePlan) {}
+        var connectCalls = 0
+        override fun playQueue(plan: ControllerQueuePlan): PlaybackStartResult = PlaybackStartResult.STARTED
         override fun prepareQueue(plan: ControllerQueuePlan, positionMs: Long) {}
         override fun playSingle(song: Song): Boolean = false
         override fun pause() {}
@@ -329,8 +417,11 @@ class PlayerRuntimeTest {
         override fun seekTo(positionMs: Long) {}
         override fun currentPositionMs(fallback: Long): Long = fallback
         override fun durationMs(fallback: Long): Long = fallback
-        override fun startService() {}
-        override fun connect(onConnected: (ControllerPlaybackSnapshot) -> Unit) {}
+        override fun startService() = Unit
+        override fun connect(onConnected: (ControllerPlaybackSnapshot) -> Unit) {
+            if (failConnect) throw IllegalStateException("startup")
+            connectCalls++
+        }
         override fun snapshot(): ControllerPlaybackSnapshot? = null
         override fun queueInfo(): ControllerQueueSnapshot? = null
         override fun clearPlaylist() {}
@@ -400,6 +491,7 @@ class PlayerRuntimeTest {
 
     private class FakeQuickSkipActions : QuickSkipActions {
         override suspend fun getSongs(): List<Song> = emptyList()
+        override fun observeSongIds(): Flow<Set<Int>> = flowOf(emptySet())
         override suspend fun add(songId: Int): Boolean = false
         override suspend fun remove(songId: Int): Boolean = false
         override suspend fun contains(songId: Int): Boolean = false
@@ -408,6 +500,7 @@ class PlayerRuntimeTest {
 
     private class FakeQuickSkipRepository : QuickSkipRepository {
         override suspend fun getSongIds(): Set<Int> = emptySet()
+        override fun observeSongIds(): Flow<Set<Int>> = flowOf(emptySet())
         override suspend fun add(songId: Int): Boolean = false
         override suspend fun remove(songId: Int): Boolean = false
         override suspend fun contains(songId: Int): Boolean = false

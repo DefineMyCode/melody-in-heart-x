@@ -16,6 +16,10 @@ fun LyricsScreen(
     onFontScaleChange: (Float) -> Unit = {},
     onBackClick: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    /** 歌词是否仍在加载：加载中与「确实没有歌词」必须区分开（R-76）。 */
+    isLoading: Boolean = false,
+    /** 歌曲标识：变化时重置歌词列表状态（滚动位置等），避免上一首的状态泄漏（R-76）。 */
+    songKey: String? = null,
 ) {
     LyricsView(
         songTitle = currentSong?.title.orEmpty(),
@@ -27,5 +31,7 @@ fun LyricsScreen(
         onSeekTo = onSeekTo,
         fontScale = fontScale,
         onFontScaleChange = onFontScaleChange,
+        isLoading = isLoading,
+        songKey = songKey,
     )
 }

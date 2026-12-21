@@ -130,7 +130,7 @@ enum class EmotionGroup(
          *
          * 每次重标定锚点表, 把这里更新成新的参数指纹。
          */
-        const val ANCHORS_CALIBRATED_FOR = "b8a45a93"
+        const val ANCHORS_CALIBRATED_FOR = "b8a45a93bcdb93d3329094b4b1b3df87"
 
         /** 旧坐标系(改造前 v3 及更早)的版本标签 */
         const val LEGACY_MODEL_LABEL = "yamnet-va-v3"

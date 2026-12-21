@@ -312,6 +312,66 @@ class PlaybackStateStoreTest {
         }
     }
 
+    @Test
+    fun emptySessionSaveBeforeRestoreMergesLegacyQueueAndInfiniteState() = runBlocking {
+        val legacyPrefs = FakeSharedPreferences(
+            mapOf(
+                "play_queue_json" to "{\"songIds\":[1,2,3],\"currentIndex\":1," +
+                    "\"playMode\":\"DEFAULT\",\"playOrderIds\":[1,2,3]}",
+                "play_position_ms" to 500L,
+                "is_infinite_play" to true,
+                "infinite_played_ids" to "[1,2]",
+                "current_song_id" to 2,
+            )
+        )
+        val handle = newDataStoreHandle()
+        val store = PlaybackStateStore(handle.store, legacyPrefs)
+
+        try {
+            store.save(PlayQueue(), positionMs = 5_000L, currentSongId = 2)
+
+            assertEquals(0, legacyPrefs.getAll().size)
+            val restored = store.restore(songs(1, 2, 3))
+            assertEquals(listOf(1, 2, 3), restored?.queue?.songs?.map { it.id })
+            assertEquals(2, restored?.queue?.currentSong?.id)
+            assertEquals(5_000L, restored?.positionMs)
+            assertEquals(true, restored?.isInfinitePlay)
+            assertEquals(setOf(1, 2), restored?.infinitePlayedSongIds)
+        } finally {
+            handle.close()
+        }
+    }
+
+    @Test
+    fun currentSnapshotSaveBeforeRestoreMergesLegacyInfiniteState() = runBlocking {
+        val legacyPrefs = FakeSharedPreferences(
+            mapOf(
+                "play_queue_json" to "{\"songIds\":[1,2,3],\"currentIndex\":0," +
+                    "\"playMode\":\"DEFAULT\",\"playOrderIds\":[1,2,3]}",
+                "play_position_ms" to 500L,
+                "is_infinite_play" to true,
+                "infinite_played_ids" to "[1]",
+                "current_song_id" to 1,
+            )
+        )
+        val handle = newDataStoreHandle()
+        val store = PlaybackStateStore(handle.store, legacyPrefs)
+
+        try {
+            store.saveCurrentPlaybackSnapshot(songId = 2, positionMs = 60_000L)
+
+            assertEquals(0, legacyPrefs.getAll().size)
+            val restored = store.restore(songs(1, 2, 3))
+            assertEquals(listOf(1, 2, 3), restored?.queue?.songs?.map { it.id })
+            assertEquals(2, restored?.queue?.currentSong?.id)
+            assertEquals(60_000L, restored?.positionMs)
+            assertEquals(true, restored?.isInfinitePlay)
+            assertEquals(setOf(1), restored?.infinitePlayedSongIds)
+        } finally {
+            handle.close()
+        }
+    }
+
     private fun songs(vararg ids: Int): List<Song> = ids.map { id ->
         Song(
             id = id,

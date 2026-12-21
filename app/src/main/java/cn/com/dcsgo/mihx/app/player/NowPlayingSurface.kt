@@ -134,15 +134,18 @@ fun NowPlayingSurface(
             onArtistClick = onNavigateToArtist,
             onAlbumClick = onNavigateToAlbum,
             onLuckyPlayClick = {
+                // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
+                playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
                 playerViewModel.playRandomQueue { started, _ ->
                     showToast(
                         if (started) "已生成随机队列，开始播放~"
                         else "还没有可播放的音乐，请先导入歌曲吧~"
                     )
                 }
-                playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
             },
             onStartInfinitePlay = {
+                // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
+                playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
                 playerViewModel.startInfinitePlay { started, moodSlotName ->
                     if (started) {
                         moodSlotName?.let { slotName ->
@@ -152,12 +155,12 @@ fun NowPlayingSurface(
                         showToast("还没有可播放的音乐，请先导入歌曲吧~")
                     }
                 }
-                playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
             },
             onStopInfinitePlay = playerViewModel::stopInfinitePlay,
             onRelatedPlayClick = { song ->
-                val added = playerViewModel.playRelatedSongs(song)
+                // R-31：先结算旧来源再起播——顺序反了会把新歌记成旧歌单的续播位置
                 playlistResumeViewModel.switchSource(null, uiState.currentSong?.id)
+                val added = playerViewModel.playRelatedSongs(song)
                 if (added > 0) {
                     showToast("已关联 $added 首歌曲")
                 } else {

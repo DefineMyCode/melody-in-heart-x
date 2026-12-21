@@ -25,7 +25,7 @@ data class VersionComparisonRouteState(
 @Stable
 data class VersionComparisonRouteActions(
     val onBack: () -> Unit,
-    val onPlayVersion: (Song) -> Unit,
+    val onPlayVersion: (Song, List<Song>) -> Unit,
     val onSeekTo: (Long) -> Unit,
     val onDeleteSong: (Song) -> Unit,
     /** 将某版本移出当前分组（独立成单曲） */
@@ -53,8 +53,8 @@ fun VersionComparisonRoute(
         previousGroupKey = state.previousGroupKey,
         nextGroupKey = state.nextGroupKey,
         onBack = actions.onBack,
-        onPlayVersion = { song ->
-            actions.onPlayVersion(song)
+        onPlayVersion = { song, orderedVersions ->
+            actions.onPlayVersion(song, orderedVersions)
             showToast("正在播放「${song.title}」(${song.sampleRateDisplay})")
         },
         onSeekTo = actions.onSeekTo,

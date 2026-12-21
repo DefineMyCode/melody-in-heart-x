@@ -15,7 +15,7 @@
         <exclude domain="file" path="datastore/playback_state.preferences_pb" />
         <exclude domain="file" path="datastore/playlist_resume.preferences_pb" />
         <exclude domain="file" path="cache/album_art/" />
-        <!-- 情绪分析失败记录含 songId/失败原因等业务数据，排除出云备份（设备迁移仍保留） -->
+        <!-- 情绪分析失败记录含 songId/失败原因等业务数据，云备份与设备迁移均排除 -->
         <exclude domain="file" path="datastore/emotion_failures.preferences_pb" />
     </cloud-backup>
     <device-transfer>
@@ -30,5 +30,6 @@
         <exclude domain="file" path="datastore/playback_state.preferences_pb" />
         <exclude domain="file" path="datastore/playlist_resume.preferences_pb" />
         <exclude domain="file" path="cache/album_art/" />
+        <exclude domain="file" path="datastore/emotion_failures.preferences_pb" />
     </device-transfer>
 </data-extraction-rules>

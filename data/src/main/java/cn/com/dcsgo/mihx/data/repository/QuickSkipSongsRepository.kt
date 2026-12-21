@@ -4,6 +4,8 @@ import cn.com.dcsgo.mihx.core.common.AppLog
 import cn.com.dcsgo.mihx.data.local.dao.MelodyDao
 import cn.com.dcsgo.mihx.data.local.entity.QuickSkipSongEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 private const val TAG = "QuickSkipSongsRepo"
@@ -54,6 +56,13 @@ class QuickSkipSongsRepository(
     override suspend fun getSongIds(): Set<Int> = withContext(Dispatchers.IO) {
         melodyDao.quickSkipSongs().map { it.songId }.toSet()
     }
+
+    /**
+     * 秒切列表的可观察查询（R-47）：Room 表内容一变就发射，
+     * 调用方据此刷新 UI，不必再靠"记得什么时候刷新"的手工时机。
+     */
+    override fun observeSongIds(): Flow<Set<Int>> =
+        melodyDao.observeQuickSkipSongs().map { list -> list.map { it.songId }.toSet() }
 
     suspend fun isEmpty(): Boolean = getSongIds().isEmpty()
 

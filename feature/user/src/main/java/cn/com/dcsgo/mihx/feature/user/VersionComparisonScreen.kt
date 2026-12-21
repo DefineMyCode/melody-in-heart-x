@@ -60,7 +60,8 @@ fun VersionComparisonScreen(
     currentPositionMs: Long,
     durationMs: Long,
     onBack: () -> Unit,
-    onPlayVersion: (Song) -> Unit,
+    /** 播放某个版本；第二个参数是**当前展示顺序**的版本列表（R-59）。 */
+    onPlayVersion: (Song, List<Song>) -> Unit,
     onSeekTo: (Long) -> Unit,
     onDeleteSong: (Song) -> Unit,
     onDetachVersion: (Song) -> Unit,
@@ -203,8 +204,10 @@ fun VersionComparisonScreen(
             ComparisonActionBar(
                 currentPositionMs = currentPositionMs,
                 durationMs = durationMs,
+                seekEnabled = canSeekInVersionComparison(currentSong?.id, songs.map { it.id }),
                 onSeekTo = onSeekTo,
-                onPlayReference = { onPlayVersion(referenceSong) },
+                // R-59：队列上下文用**当前展示顺序**
+                onPlayReference = { onPlayVersion(referenceSong, comparison.versions.map { it.song }) },
             )
         },
     ) { innerPadding ->

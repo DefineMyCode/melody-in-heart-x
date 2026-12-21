@@ -15,7 +15,7 @@ data class VersionManagementRouteState(
 @Stable
 data class VersionManagementRouteActions(
     val onBack: () -> Unit,
-    val onPlayVersion: (Song) -> Unit,
+    val onPlayVersion: (Song, List<Song>) -> Unit,
     val onAddToQueue: (Song) -> Boolean,
     val onDeleteSong: (Song) -> Unit,
     val onDetachVersion: (Song) -> Unit,
@@ -36,8 +36,8 @@ fun VersionManagementRoute(
         currentSong = state.currentSong,
         isPlaying = state.isPlaying,
         onBack = actions.onBack,
-        onPlayVersion = { song ->
-            actions.onPlayVersion(song)
+        onPlayVersion = { song, orderedVersions ->
+            actions.onPlayVersion(song, orderedVersions)
             showToast("正在播放「${song.title}」(${song.sampleRateDisplay})")
         },
         onAddToQueue = { song ->

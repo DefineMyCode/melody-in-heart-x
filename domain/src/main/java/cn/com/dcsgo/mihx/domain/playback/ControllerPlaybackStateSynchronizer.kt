@@ -9,6 +9,8 @@ data class ControllerPlaybackSnapshot(
     val isBuffering: Boolean,
     val currentPositionMs: Long,
     val durationMs: Long?,
+    val controllerMediaItemIndex: Int? = null,
+    val controllerMediaItemCount: Int? = null,
 )
 
 data class ControllerPlaybackState(
@@ -42,6 +44,7 @@ class ControllerPlaybackStateSynchronizer(
             .filter { it.groupKey == song.groupKey && it.uri != null }
             .sortedByDescending { it.sampleRate }
     },
+    private val isPlayable: (Song) -> Boolean = { it.uri != null },
 ) {
     fun sync(
         current: ControllerPlaybackState,
@@ -51,7 +54,7 @@ class ControllerPlaybackStateSynchronizer(
         val controllerSong = resolveControllerSong(snapshot.mediaId, current)
         val controllerDuration = snapshot.durationMs?.coerceAtLeast(0L)
         val songChanged = controllerSong != null && controllerSong.id != current.currentSong?.id
-        val syncedQueue = syncQueueCurrentIndex(current.playQueue, controllerSong)
+        val syncedQueue = syncQueueCurrentIndex(current.playQueue, controllerSong, snapshot)
 
         val playbackStart = if (
             snapshot.isPlaying &&
@@ -110,10 +113,35 @@ class ControllerPlaybackStateSynchronizer(
             ?: current.playQueue.songs.firstOrNull { it.id == songId }
     }
 
-    private fun syncQueueCurrentIndex(queue: PlayQueue, controllerSong: Song?): PlayQueue {
+    private fun syncQueueCurrentIndex(
+        queue: PlayQueue,
+        controllerSong: Song?,
+        snapshot: ControllerPlaybackSnapshot,
+    ): PlayQueue {
         if (controllerSong == null) return queue
-        if (queue.currentSong?.id == controllerSong.id) return queue
 
+        val controllerIndex = snapshot.controllerMediaItemIndex
+        val controllerItemCount = snapshot.controllerMediaItemCount
+        val mappedQueueIndex = if (controllerIndex != null && controllerItemCount != null) {
+            ControllerQueuePlanner.sourceQueueIndexForWindow(
+                queue = queue,
+                controllerIndex = controllerIndex,
+                controllerItemCount = controllerItemCount,
+                isPlayable = isPlayable,
+            )
+        } else {
+            null
+        }?.takeIf { index -> queue.songs.getOrNull(index)?.id == controllerSong.id }
+        if (mappedQueueIndex != null) {
+            return if (mappedQueueIndex != queue.currentIndex) {
+                queue.copy(currentIndex = mappedQueueIndex)
+            } else {
+                queue
+            }
+        }
+
+        // 无窗口坐标时无法区分同 ID 副本，保留已记录的 occurrence。
+        if (queue.currentSong?.id == controllerSong.id) return queue
         val queueIndex = queue.songs.indexOfFirst { it.id == controllerSong.id }
         return if (queueIndex >= 0 && queueIndex != queue.currentIndex) {
             queue.copy(currentIndex = queueIndex)

@@ -217,7 +217,8 @@ object MelodyMigrations {
             //   所以老曲线在新坐标系下的解释本来就是对的，直接换标签即可。
             //   （若补偿改成在分析时施加，这里就必须触发全库重扫。）
             db.execSQL(
-                "UPDATE `song_emotions` SET `modelVersion` = ? WHERE `modelVersion` LIKE ?",
+                "UPDATE `song_emotions` SET `modelVersion` = ? " +
+                    "WHERE `modelVersion` LIKE ? AND `vocalScore` IS NOT NULL",
                 arrayOf(
                     cn.com.dcsgo.mihx.core.model.EmotionModelSpec.MODEL_VERSION,
                     cn.com.dcsgo.mihx.core.model.EmotionGroup.V4_MODEL_LABEL + "%",

@@ -20,13 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.TextDecrease
 import androidx.compose.material.icons.filled.TextIncrease
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -65,6 +67,8 @@ import kotlinx.coroutines.flow.StateFlow
  * @param isPlaying 当前是否在播放
  * @param onBackClick 点击返回按钮的回调
  * @param onSeekTo 点击歌词行跳转播放位置的回调
+ * @param songKey 歌曲标识：变化时复位歌词列表状态（切歌不沿用上一首的滚动位置）
+ * @param isLoading 歌词是否正在加载：与"确实没有歌词"区分开
  */
 @Composable
 fun LyricsView(
@@ -78,8 +82,14 @@ fun LyricsView(
     modifier: Modifier = Modifier,
     fontScale: Float = DEFAULT_FONT_SCALE,
     onFontScaleChange: (Float) -> Unit = {},
+    songKey: String? = null,
+    isLoading: Boolean = false,
 ) {
-    val listState = rememberLazyListState()
+    // 切歌时复位列表状态：songKey 变化会重建 LazyListState，避免上一首歌的滚动
+    // 位置泄漏到下一首（评审 2026-12-21 · R-76）；未传 songKey 时退化为按歌词内容复位。
+    val listState = rememberSaveable(songKey ?: lyrics, saver = LazyListState.Saver) {
+        LazyListState()
+    }
 
     // 播放位置窄流：在本叶子节点订阅，随位置推进（200ms/次）只重组歌词高亮内容
     // （评审 2026-11-20 · M-11），而非整个歌词分支整体重组。
@@ -88,22 +98,37 @@ fun LyricsView(
     // 系统返回键支持
     BackHandler { onBackClick() }
 
-    // 是否有时间戳歌词（timeMs 不全为 0）
-    val hasTimestamps = remember(lyrics) {
-        lyrics.lines.any { it.timeMs > 0 }
-    }
+    // 是否有时间戳歌词（timeMs 不全为 0）：无时间戳时不高亮、不自动滚动、不可点击跳转
+    val hasTimestamps = lyrics.hasTimestamps
 
     // 当前行索引：getCurrentLineIndex 内置 HIGHLIGHT_LEAD_MS 提前量——
-    // 行开始唱时恰好滚动到位、高亮过渡完成，而非唱过 ~300ms 后才反应
+    // 行开始唱时恰好滚动到位、高亮过渡完成，而非唱过 ~300ms 后才反应。
+    // 无时间戳歌词恒为 -1：不高亮任何行，也不触发自动滚动（评审 2026-12-21 · R-44）。
     val currentLineIndex = lyrics.getCurrentLineIndex(currentTimeMs)
 
-    // 当前行索引变化时，自动滚动到该行（用户正在手动滑动时不打断）
-    LaunchedEffect(currentLineIndex) {
-        if (currentLineIndex >= 0 && lyrics.lines.isNotEmpty() && !listState.isScrollInProgress) {
-            listState.animateScrollToItem(
-                index = currentLineIndex,
-                scrollOffset = 0
-            )
+    // 当前行索引变化（或切歌）时，自动把当前行滚到视口中央
+    //（用户正在手动滑动时不打断）
+    LaunchedEffect(currentLineIndex, listState) {
+        if (currentLineIndex < 0 || lyrics.lines.isEmpty()) return@LaunchedEffect
+        if (listState.isScrollInProgress) return@LaunchedEffect
+
+        // 顶部有一个 spacer 占位条目，歌词行索引 +1 才是 LazyColumn 的条目索引，
+        // 否则首行会滚到 spacer 上（评审 2026-12-21 · R-45）。
+        val targetIndex = lyricsScrollTargetIndex(currentLineIndex, LYRICS_TOP_SPACER_ITEM_COUNT)
+        if (targetIndex < 0) return@LaunchedEffect
+
+        // 目标行还没进入布局时，先滚到视口顶部，等它被测量后再按视口高度居中
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+            listState.animateScrollToItem(targetIndex, 0)
+        }
+
+        val layoutInfo = listState.layoutInfo
+        val itemHeight = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }?.size ?: 0
+        val centeringOffset = lyricsCenteringOffset(layoutInfo.viewportSize.height, itemHeight)
+        if (centeringOffset < 0) {
+            // Compose 的 scrollOffset 为正表示继续向上滚（目标行部分移出视口），
+            // 为负表示目标行位于视口顶部之下——居中要用负偏移。
+            listState.animateScrollToItem(targetIndex, centeringOffset)
         }
     }
 
@@ -113,7 +138,7 @@ fun LyricsView(
             .background(MaterialTheme.colorScheme.surface)
     ) {
         if (lyrics.lines.isEmpty()) {
-            // 无歌词状态
+            // 加载中 / 无歌词状态
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -123,27 +148,34 @@ fun LyricsView(
                     ) { onBackClick() },
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp),
-                        tint = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                if (isLoading) {
+                    // 加载中：与"确实没有歌词"区分开（评审 2026-12-21 · R-76）
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Text(
-                        text = "暂无歌词",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "点击任意处返回",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = "暂无歌词",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "点击任意处返回",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        )
+                    }
                 }
             }
         } else {
@@ -377,6 +409,40 @@ private fun LyricLineItem(
         overflow = TextOverflow.Ellipsis
     )
 }
+
+/**
+ * 计算歌词自动滚动的目标条目索引。
+ *
+ * LazyColumn 顶部有一个 spacer 占位条目，歌词行索引必须加上占位条目数才是真正的
+ * 条目索引，否则首行会滚到 spacer 上（评审 2026-12-21 · R-45）。
+ *
+ * @param currentLineIndex 当前歌词行索引；小于 0（无时间戳歌词）时不滚动
+ * @param spacerItemCount 列表顶部的占位条目数
+ * @return 目标条目索引；不需要滚动时返回 -1
+ */
+internal fun lyricsScrollTargetIndex(currentLineIndex: Int, spacerItemCount: Int): Int {
+    if (currentLineIndex < 0) return -1
+    return currentLineIndex + spacerItemCount
+}
+
+/**
+ * 计算把当前歌词行放到视口中央所需的滚动偏移。
+ *
+ * 目标行顶部距视口顶部应为 (viewportHeight - itemHeight) / 2；Compose 的 scrollOffset
+ * 为正表示继续向上滚（目标行部分移出视口），为负表示目标行位于视口顶部之下，
+ * 因此这里返回负值。
+ *
+ * @param viewportHeightPx 视口高度（像素）
+ * @param itemHeightPx 目标行高度（像素），未知时传 0
+ * @return 传给 animateScrollToItem 的偏移量（<= 0）
+ */
+internal fun lyricsCenteringOffset(viewportHeightPx: Int, itemHeightPx: Int): Int {
+    val topGap = (viewportHeightPx - itemHeightPx) / 2
+    return -topGap.coerceAtLeast(0)
+}
+
+/** LazyColumn 顶部的占位条目（spacer）数量：歌词行索引需加上它才是条目索引。 */
+private const val LYRICS_TOP_SPACER_ITEM_COUNT = 1
 
 private const val DEFAULT_FONT_SCALE = 1f
 private const val MIN_FONT_SCALE = 0.7f

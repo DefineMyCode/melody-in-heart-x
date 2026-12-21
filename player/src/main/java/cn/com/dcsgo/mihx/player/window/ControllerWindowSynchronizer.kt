@@ -10,9 +10,8 @@ class ControllerWindowSynchronizer(
 
     @Synchronized
     fun planIfNeeded(queue: PlayQueue): PlaybackWindowState? {
-        val currentSong = queue.currentSong
         val existing = lastWindow
-        if (existing != null && currentSong != null && existing.songs.any { it.id == currentSong.id }) {
+        if (existing != null && queue.currentIndex in existing.controllerQueueIndices) {
             return null
         }
 
@@ -28,13 +27,14 @@ class ControllerWindowSynchronizer(
             invalidate()
         }
         val window = planIfNeeded(queue) ?: lastWindow ?: return null
-        val currentWindowIndex = queue.currentSong
-            ?.let { current -> window.songs.indexOfFirst { it.id == current.id } }
-            ?.takeIf { it >= 0 }
+        val currentWindowIndex = window.controllerQueueIndices
+            .indexOf(queue.currentIndex)
+            .takeIf { it >= 0 }
             ?: window.controllerStartIndex
         return ControllerQueuePlan(
             songs = window.songs,
             startIndex = currentWindowIndex,
+            sourceQueueIndices = window.controllerQueueIndices,
         )
     }
 

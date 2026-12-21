@@ -140,40 +140,49 @@ userTags = parseTags(userTags),
         // 再 `UPDATE ... SET ... WHERE songId` 更新。userTags 的 CASE 表达式
         // 保证不吞校准。不使用 `ON CONFLICT DO UPDATE`——JVM 测试 SQLite 不支持。
         val entity = emotion.toEntity()
-        melodyDao.insertSongEmotionIfAbsent(
-            songId = entity.songId,
-            valence = entity.valence,
-            arousal = entity.arousal,
-            curveJson = entity.curveJson,
-            peakSec = entity.peakSec,
-            windowsAnalyzed = entity.windowsAnalyzed,
-            durationSec = entity.durationSec,
-            modelVersion = entity.modelVersion,
-            analyzedAt = entity.analyzedAt,
-            embeddingB64 = entity.embeddingB64,
-            userValence = entity.userValence,
-            userArousal = entity.userArousal,
-            userTags = entity.userTags,
-            userTagsEdited = entity.userTagsEdited,
-            vocalScore = entity.vocalScore,
-        )
-        melodyDao.updateSongEmotionPreservingUserTags(
-            songId = entity.songId,
-            valence = entity.valence,
-            arousal = entity.arousal,
-            curveJson = entity.curveJson,
-            peakSec = entity.peakSec,
-            windowsAnalyzed = entity.windowsAnalyzed,
-            durationSec = entity.durationSec,
-            modelVersion = entity.modelVersion,
-            analyzedAt = entity.analyzedAt,
-            embeddingB64 = entity.embeddingB64,
-            userValence = entity.userValence,
-            userArousal = entity.userArousal,
-            userTags = entity.userTags,
-            userTagsEdited = entity.userTagsEdited,
-            vocalScore = entity.vocalScore,
-        )
+        suspend fun writeEntity() {
+            melodyDao.insertSongEmotionIfAbsent(
+                songId = entity.songId,
+                valence = entity.valence,
+                arousal = entity.arousal,
+                curveJson = entity.curveJson,
+                peakSec = entity.peakSec,
+                windowsAnalyzed = entity.windowsAnalyzed,
+                durationSec = entity.durationSec,
+                modelVersion = entity.modelVersion,
+                analyzedAt = entity.analyzedAt,
+                embeddingB64 = entity.embeddingB64,
+                userValence = entity.userValence,
+                userArousal = entity.userArousal,
+                userTags = entity.userTags,
+                userTagsEdited = entity.userTagsEdited,
+                vocalScore = entity.vocalScore,
+            )
+            melodyDao.updateSongEmotionPreservingUserTags(
+                songId = entity.songId,
+                valence = entity.valence,
+                arousal = entity.arousal,
+                curveJson = entity.curveJson,
+                peakSec = entity.peakSec,
+                windowsAnalyzed = entity.windowsAnalyzed,
+                durationSec = entity.durationSec,
+                modelVersion = entity.modelVersion,
+                analyzedAt = entity.analyzedAt,
+                embeddingB64 = entity.embeddingB64,
+                userValence = entity.userValence,
+                userArousal = entity.userArousal,
+                userTags = entity.userTags,
+                userTagsEdited = entity.userTagsEdited,
+                vocalScore = entity.vocalScore,
+            )
+        }
+        // 插入与更新也必须整体原子，否则 clearCorrection 的事务可能夹在两条语句之间。
+        val db = database
+        if (db != null) {
+            db.withTransaction { writeEntity() }
+        } else {
+            writeEntity()
+        }
     }
 
         /**
@@ -229,13 +238,7 @@ userTags = parseTags(userTags),
     }
 
     override suspend fun clearCorrection(songId: Int) = withContext(Dispatchers.IO) {
-        melodyDao.clearSongEmotionCorrection(songId)
-        // user-only 行（分析失败歌曲的手动标记）清空后是全空行，
-        // 会被误判为"已分析"（buildRows 以 emotion 非空判定）——直接删行
-        val row = melodyDao.songEmotion(songId)
-        if (row != null && row.windowsAnalyzed == 0 && row.embeddingB64 == null) {
-            melodyDao.deleteSongEmotion(songId)
-        }
+        melodyDao.clearSongEmotionCorrectionAndDeleteIfUserOnly(songId)
     }
 
     override suspend fun delete(songId: Int) = withContext(Dispatchers.IO) {

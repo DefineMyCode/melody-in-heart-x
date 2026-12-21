@@ -48,3 +48,6 @@ __pycache__/
 # 华为码道 CodeArts
 /.arts/
 .security/
+
+# 整改过程的本地分析产物（含 vendored numpy 等大文件，仅本机使用）
+/.bugfix/

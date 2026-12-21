@@ -74,6 +74,13 @@ data class SongSizeRow(
     val size: Long?,
 )
 
+/** 一次歌曲结算中某个词条的增量；整批由 [MelodyDao.addWordVotes] 同事务写入。 */
+data class WordVoteDelta(
+    val word: String,
+    val likeDelta: Int,
+    val dislikeDelta: Int,
+)
+
 @Dao
 interface MelodyDao {
     @Query("SELECT * FROM songs ORDER BY id")
@@ -194,6 +201,15 @@ interface MelodyDao {
 
     @Query("SELECT * FROM quick_skip_songs ORDER BY songId")
     suspend fun quickSkipSongs(): List<QuickSkipSongEntity>
+
+    /**
+     * 秒切列表的**可观察**查询（R-47）。
+     *
+     * 表内容变化（用户手动增删、播放结算自动增删）都会自动发射，
+     * UI 不再依赖"什么时候记得刷新"的手工时机。
+     */
+    @Query("SELECT * FROM quick_skip_songs ORDER BY songId")
+    fun observeQuickSkipSongs(): Flow<List<QuickSkipSongEntity>>
 
     @Query("SELECT * FROM quick_skip_songs WHERE songId = :songId")
     suspend fun quickSkipSong(songId: Int): QuickSkipSongEntity?
@@ -425,6 +441,23 @@ interface MelodyDao {
         if (overrides.isNotEmpty()) upsertSongGroupOverrides(overrides)
     }
 
+    /**
+     * 曲库歌曲快照的完整提交：歌曲、目录、事件保留清理和 ID 高水位同库同事务。
+     * 默认 DAO 方法保持 RoomMusicLibraryDataSource 的既有构造与 DI 形状不变。
+     */
+    @Transaction
+    suspend fun persistLibrarySongs(
+        songs: List<SongEntity>,
+        overrides: List<SongGroupOverrideEntity>,
+        catalogSongs: List<Song>,
+        playbackEventRetentionBefore: Long,
+    ) {
+        replaceSongs(songs, overrides)
+        syncLibraryCatalog(catalogSongs)
+        deletePlaybackEventsBefore(playbackEventRetentionBefore)
+        advanceSongIdHighWater(catalogSongs.maxOfOrNull { it.id } ?: 0)
+    }
+
     @Transaction
     suspend fun replacePlaylists(
         playlists: List<PlaylistEntity>,
@@ -543,10 +576,28 @@ interface MelodyDao {
             "UNION ALL SELECT MAX(songId) AS id FROM quick_skip_songs " +
             "UNION ALL SELECT MAX(songId) AS id FROM quick_skip_short_play_counts " +
             "UNION ALL SELECT MAX(songId) AS id FROM song_emotions " +
-            "UNION ALL SELECT MAX(songId) AS id FROM song_group_overrides" +
+            "UNION ALL SELECT MAX(songId) AS id FROM song_group_overrides " +
+            "UNION ALL SELECT completedAt AS id FROM migration_state " +
+            "WHERE name = 'song_id_high_water'" +
             ")",
     )
     suspend fun maxKnownSongId(): Int?
+
+    /**
+     * 单调持久的歌曲 ID 高水位。复用 migration_state 避免仅为一个计数器升级全库 schema；
+     * completedAt 在该专用记录下仅表示 high-water ID，不表示时间。
+     */
+    @Transaction
+    suspend fun advanceSongIdHighWater(candidate: Int) {
+        val previous = migrationState("song_id_high_water")?.completedAt ?: 0L
+        val known = maxKnownSongId()?.toLong() ?: 0L
+        val updated = maxOf(previous, known, candidate.toLong())
+        if (updated > previous) {
+            upsertMigrationState(
+                MigrationStateEntity(name = "song_id_high_water", completedAt = updated),
+            )
+        }
+    }
 
     @Query("SELECT songId, modelVersion FROM song_emotions")
     suspend fun songEmotionVersions(): List<SongEmotionVersion>
@@ -754,6 +805,27 @@ interface MelodyDao {
     )
     suspend fun clearSongEmotionCorrection(songId: Int)
 
+    /**
+     * 清空校准与 user-only 删行是一个事务。删除还校验清空后的当前行状态及
+     * modelVersion，避免把零窗口但已有模型结果的新分析当作空壳误删。
+     */
+    @Transaction
+    suspend fun clearSongEmotionCorrectionAndDeleteIfUserOnly(songId: Int) {
+        clearSongEmotionCorrection(songId)
+        val row = songEmotion(songId) ?: return
+        if (
+            row.modelVersion == "user-only" &&
+            row.windowsAnalyzed == 0 &&
+            row.embeddingB64 == null &&
+            row.userValence == null &&
+            row.userArousal == null &&
+            row.userTags.isNullOrEmpty() &&
+            row.userTagsEdited == null
+        ) {
+            deleteSongEmotion(songId)
+        }
+    }
+
     // ─────────── word_preferences（2026-10-20 探索播放：情绪词条收听偏好计票） ───────────
 
     /** word_preferences 可观察流（Room 表失效自动重发）：PlayerRuntime 探索播放缓存的数据源 */
@@ -798,6 +870,20 @@ interface MelodyDao {
         """
     )
     suspend fun addWordVotesDelta(word: String, likeDelta: Int, dislikeDelta: Int, now: Long)
+
+    /** 一次歌曲结果的全部词条投票同事务提交，任一词条失败则整批回滚。 */
+    @Transaction
+    suspend fun addWordVotes(votes: List<WordVoteDelta>, now: Long) {
+        votes.forEach { vote ->
+            ensureWordPreference(vote.word, now)
+            addWordVotesDelta(
+                word = vote.word,
+                likeDelta = vote.likeDelta,
+                dislikeDelta = vote.dislikeDelta,
+                now = now,
+            )
+        }
+    }
 
     @Query("DELETE FROM word_preferences")
     suspend fun clearWordPreferences()

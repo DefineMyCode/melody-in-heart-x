@@ -218,9 +218,13 @@ jobs:
                   raw = resp.read().decode()
               return json.loads(raw) if raw.strip() else {}
 
-          def api_with_token(path):
+          def api_with_token(path, data=None, method=None):
               sep = "&" if "?" in path else "?"
-              return api(f"{path}{sep}access_token={urllib.parse.quote(token)}")
+              return api(
+                  f"{path}{sep}access_token={urllib.parse.quote(token)}",
+                  data=data,
+                  method=method,
+              )
 
           body = subprocess.run(
               ["gh", "release", "view", tag, "--json", "body", "--jq", ".body"],
